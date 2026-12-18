@@ -1,0 +1,60 @@
+<?php
+
+namespace Database\Seeders;
+
+use Illuminate\Database\Seeder;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+
+class RolePermissionSeeder extends Seeder
+{
+    public function run(): void
+    {
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $resources = [
+            'category', 'product', 'surprise_package', 'package_addon', 'artist',
+            'order', 'testimonial_showcase', 'customer_feedback', 'user', 'role',
+        ];
+        $actions = ['view_any', 'view', 'create', 'update', 'delete', 'delete_any', 'restore', 'restore_any', 'force_delete', 'force_delete_any'];
+        $permissions = [];
+
+        foreach ($resources as $resource) {
+            foreach ($actions as $action) {
+                $name = "{$action}_{$resource}";
+                $permissions[$name] = Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
+            }
+        }
+
+        foreach (['view_financial_reports', 'advance_order_stage', 'upload_delivery_proof', 'manage_artist_bookings'] as $name) {
+            $permissions[$name] = Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
+        }
+
+        $roles = [
+            'super_admin' => array_keys($permissions),
+            'operations_manager' => [
+                'view_any_order', 'view_order', 'update_order', 'advance_order_stage',
+                'upload_delivery_proof', 'manage_artist_bookings', 'view_any_user', 'view_user',
+                'view_any_testimonial_showcase', 'view_testimonial_showcase', 'create_testimonial_showcase',
+                'update_testimonial_showcase', 'view_any_customer_feedback', 'view_customer_feedback',
+                'view_financial_reports',
+            ],
+            'catalog_artist_manager' => [],
+            'finance_auditor' => ['view_any_order', 'view_order', 'view_financial_reports'],
+        ];
+
+        foreach (['category', 'product', 'surprise_package', 'package_addon', 'artist'] as $resource) {
+            foreach ($actions as $action) {
+                $roles['catalog_artist_manager'][] = "{$action}_{$resource}";
+            }
+        }
+
+        foreach ($roles as $name => $assigned) {
+            $role = Role::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
+            $role->syncPermissions(array_map(
+                fn (string $permission) => $permissions[$permission],
+                array_values(array_unique($assigned)),
+            ));
+        }
+    }
+}
