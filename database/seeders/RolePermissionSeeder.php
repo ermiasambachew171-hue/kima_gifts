@@ -16,7 +16,7 @@ class RolePermissionSeeder extends Seeder
             'category', 'product', 'surprise_package', 'package_addon', 'artist',
             'order', 'testimonial_showcase', 'customer_feedback', 'user', 'role',
         ];
-        $actions = ['view_any', 'view', 'create', 'update', 'delete', 'delete_any', 'restore', 'restore_any', 'force_delete', 'force_delete_any'];
+        $actions = ['view_any', 'view', 'create', 'update', 'delete', 'delete_any', 'restore', 'restore_any', 'force_delete', 'force_delete_any', 'replicate', 'reorder'];
         $permissions = [];
 
         foreach ($resources as $resource) {

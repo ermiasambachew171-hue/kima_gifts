@@ -35,7 +35,16 @@ The preview adapter uses clearly marked demo data and never represents a real pa
 
 The local seeder creates `admin@kimagifts.com` with the role `super_admin`. Set `ADMIN_EMAIL`, `ADMIN_NAME`, and a strong `ADMIN_PASSWORD` in `.env` **before** running the seeder. The fallback password is for local evaluation only and is rejected in production.
 
-Admin panel: `/admin`.
+Admin panel: `/admin`. The panel includes catalog and artist management, order workflow and proof actions, profitability tracking, Shield role management, and permission-guarded BI reports.
+
+Policies and role permissions are versioned in `app/Policies` and `database/seeders/RolePermissionSeeder.php`. After changing resources, regenerate them in a **non-production** PHP environment:
+
+```bash
+php artisan shield:generate --all
+php artisan migrate --seed
+```
+
+Shield's destructive CLI commands are prohibited automatically when `APP_ENV=production`.
 
 ## Verification
 

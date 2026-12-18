@@ -2,9 +2,9 @@
 
 namespace App\Providers;
 
-use BezhanSalleh\FilamentShield\FilamentShield;
-use Illuminate\Support\Facades\Gate;
+use BezhanSalleh\FilamentShield\Facades\FilamentShield;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -15,11 +15,10 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        FilamentShield::buildPermissionKeyUsing(
+            fn (string $affix, string $subject): string => Str::snake($affix).'_'.Str::snake($subject),
+        );
         FilamentShield::enforcePolicies();
         FilamentShield::prohibitDestructiveCommands($this->app->isProduction());
-
-        Gate::before(function ($user, string $ability): ?bool {
-            return $user->hasRole('super_admin') ? true : null;
-        });
     }
 }
