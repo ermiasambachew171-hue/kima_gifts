@@ -10,10 +10,10 @@ class AdminUserSeeder extends Seeder
 {
     public function run(): void
     {
-        $password = env('ADMIN_PASSWORD', 'ChangeThisPassword!');
+        $password = (string) env('ADMIN_PASSWORD', 'ChangeThisPassword!');
 
-        if (app()->isProduction() && $password === 'ChangeThisPassword!') {
-            throw new \RuntimeException('Set a strong ADMIN_PASSWORD before seeding in production.');
+        if (app()->isProduction() && ($password === 'ChangeThisPassword!' || str_starts_with($password, 'replace_with_') || strlen($password) < 16)) {
+            throw new \RuntimeException('Set a unique ADMIN_PASSWORD of at least 16 characters before seeding in production.');
         }
 
         $admin = User::updateOrCreate(

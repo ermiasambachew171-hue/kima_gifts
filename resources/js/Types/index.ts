@@ -97,6 +97,7 @@ export interface CartConfig {
     packageSlug: string | null;
     addonIds: number[];
     artistId: number | null;
+    artistService: string | null;
     deliveryDate: string | null;
 }
 

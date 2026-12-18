@@ -62,11 +62,13 @@ class OrderResource extends Resource
                     Select::make('surprise_package_id')->relationship('package', 'name')->searchable()->preload(),
                     Select::make('artist_id')->relationship('artist', 'name')->searchable()->preload(),
                     Select::make('artist_booking_status')->options(['not_required' => 'Not required', 'pending' => 'Pending', 'confirmed' => 'Confirmed', 'declined' => 'Declined'])->required(),
+                    TextInput::make('artist_service')->disabled()->dehydrated(false),
                     Select::make('assigned_staff_id')->relationship('assignedStaff', 'name')->searchable()->preload(),
                     TextInput::make('delivery_person_name'),
                     TextInput::make('delivery_person_phone')->tel(),
                     Select::make('status')->options(self::statusOptions())->disabled()->dehydrated(false),
-                    Select::make('payment_status')->options(self::paymentOptions())->required(),
+                    Select::make('payment_status')->options(self::paymentOptions())->disabled()->dehydrated(false)
+                        ->helperText('Read-only: changed only by independently verified Chapa payment or refund processing.'),
                     Select::make('currency')->options(['ETB' => 'ETB', 'USD' => 'USD'])->disabled()->dehydrated(false),
                     TextInput::make('total_amount')->numeric()->disabled()->dehydrated(false),
                     TextInput::make('chapa_tx_ref')->disabled()->dehydrated(false),
@@ -100,6 +102,7 @@ class OrderResource extends Resource
                 Tabs\Tab::make('Fulfillment & payment')->columns(2)->schema([
                     TextEntry::make('package.name'), TextEntry::make('artist.name'),
                     TextEntry::make('artist_booking_status')->badge(),
+                    TextEntry::make('artist_service'),
                     TextEntry::make('assignedStaff.name'), TextEntry::make('delivery_person_name'),
                     TextEntry::make('delivery_person_phone'), TextEntry::make('payment_status')->badge(),
                     TextEntry::make('currency'), TextEntry::make('total_amount')->formatStateUsing(fn ($state, Order $record): string => $record->currency.' '.number_format((float) $state, 2)),

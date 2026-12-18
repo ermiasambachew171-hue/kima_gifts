@@ -4,6 +4,7 @@ import { demoAddons, demoArtists, demoCategories, demoMoments, demoPackages, dem
 import type { Addon, Artist, Category, Moment, Product, SurprisePackage } from '@/Types';
 
 interface PageProps {
+    currency?: 'ETB' | 'USD';
     categories?: Category[];
     products?: Product[];
     product?: Product;
@@ -19,11 +20,11 @@ interface PageProps {
         orderNumber: string; status: string; statusLabel: string; paymentStatus: string; currency: 'ETB' | 'USD'; total: number;
         recipientName: string; deliveryCity: string; subCity: string; address?: string | null; landmark?: string | null;
         deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null; package?: string | null;
-        artistName?: string | null; artistAvatar?: string | null; proofMedia: string[];
+        artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: string[];
         history: Array<{ status: string; label: string; note?: string | null; createdAt?: string | null }>;
     };
     errors?: Record<string, string[]>;
-    flash?: { success?: string | null; error?: string | null };
+    flash?: { success?: string | null; error?: string | null; clear_cart?: boolean };
 }
 
 export function pageProps(): PageProps {

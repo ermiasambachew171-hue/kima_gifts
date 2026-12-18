@@ -29,7 +29,7 @@ npm ci
 npm run dev:preview
 ```
 
-The preview adapter uses clearly marked demo data and never represents a real payment. Production requests use Laravel routes and database-backed catalog, account, order, and tracking data. Chapa payment handoff is the next milestone.
+The preview adapter uses clearly marked demo data and never represents a real payment. Production requests use Laravel routes and database-backed catalog, account, order, and tracking data. Chapa hosted checkout is initialized and verified server-side; browser callback fields alone never mark an order paid.
 
 ## Demo administration
 
@@ -64,7 +64,7 @@ php artisan test
 
 ## Deployment
 
-The Yegara cPanel/shared-hosting deployment guide is added in the deployment milestone. Public assets are compiled into `public/build`; sessions use the database, cache uses files, and queues run synchronously by default.
+See [DEPLOYMENT_YEGARA.md](DEPLOYMENT_YEGARA.md) for the cPanel document-root layouts, production environment, Chapa webhook setup, cron, optimization, and go-live checklist. With a validated local `.env` and committed `composer.lock`, `./scripts/build-shared-hosting.sh` creates an upload archive in the ignored `dist/` directory. Public assets are compiled into `public/build`; sessions use the database, cache uses files, and queues run synchronously by default.
 
 ## Asset credits
 

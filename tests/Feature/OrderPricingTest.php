@@ -59,6 +59,31 @@ class OrderPricingTest extends TestCase
         ]));
     }
 
+    public function test_checkout_key_reuses_only_an_identical_order_payload(): void
+    {
+        $option = $this->attribute->options()->first();
+        $payload = $this->payload([
+            ['product_id' => $this->product->id, 'quantity' => 1, 'options' => [$this->attribute->id => $option->id]],
+        ]);
+        $payload['checkout_key'] = '123e4567-e89b-42d3-a456-426614174000';
+
+        $first = app(OrderPricing::class)->place($payload, null);
+        $second = app(OrderPricing::class)->place($payload, null);
+
+        $this->assertTrue($first->is($second));
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('order_items', 1);
+        $this->assertDatabaseCount('order_status_histories', 1);
+
+        $payload['items'][0]['quantity'] = 2;
+        try {
+            app(OrderPricing::class)->place($payload, null);
+            $this->fail('A changed payload reused the same checkout key.');
+        } catch (ValidationException) {
+            $this->assertDatabaseCount('orders', 1);
+        }
+    }
+
     /** @return array<string, mixed> */
     private function payload(array $items): array
     {

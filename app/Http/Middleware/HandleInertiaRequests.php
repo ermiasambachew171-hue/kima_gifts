@@ -26,6 +26,7 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
+                'clear_cart' => fn () => $request->session()->pull('kima_clear_cart', false),
             ],
             'errors' => fn () => $request->session()->get('errors')?->getBag('default')->getMessages() ?? (object) [],
             'previewMode' => false,

@@ -7,7 +7,7 @@ import { usePageTitle } from '@/Composables/usePageTitle';
 import { artists, findArtist } from '@/Lib/data';
 import { useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
-import { navigate } from '@/Lib/environment';
+import { navigate, previewMode } from '@/Lib/environment';
 
 const slug = window.location.pathname.split('/').filter(Boolean).pop();
 const artist = computed(() => findArtist(slug) ?? artists()[0]!);
@@ -15,25 +15,41 @@ usePageTitle(computed(() => artist.value.name));
 const { state } = useShop();
 const bookingOpen = ref(false);
 const booked = ref(false);
+const checkingAvailability = ref(false);
 const selectedService = ref(artist.value.services[0] ?? 'Personal Greeting');
 const date = ref(state.config.deliveryDate ?? '');
-const name = ref('');
-const email = ref('');
-const phone = ref('');
-const message = ref('');
 const error = ref('');
 const minDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const unavailable = computed(() => artist.value.unavailableDates?.includes(date.value));
 const related = computed(() => artists().filter((item) => item.id !== artist.value.id).slice(0, 2));
 
 function openBooking() { booked.value = false; error.value = ''; bookingOpen.value = true; }
-function submitBooking() {
-    if (!name.value.trim() || !email.value.includes('@') || !phone.value.trim() || !date.value) { error.value = 'Please complete your name, email, phone, and preferred date.'; return; }
+async function submitBooking() {
+    error.value = '';
+    if (!date.value) { error.value = 'Choose your preferred date.'; return; }
     if (unavailable.value) { error.value = 'This date is unavailable. Please choose another.'; return; }
-    state.config.artistId = artist.value.id;
-    state.config.deliveryDate = date.value;
-    if (!state.config.packageSlug) state.config.packageSlug = 'vip-surprise';
-    booked.value = true;
+    checkingAvailability.value = true;
+    try {
+        let available = true;
+        if (!previewMode) {
+            const response = await fetch(`/api/v1/artists/${artist.value.id}/availability?date=${encodeURIComponent(date.value)}`, {
+                credentials: 'same-origin', headers: { 'Accept': 'application/json' },
+            });
+            const result = await response.json() as { available?: boolean; message?: string; errors?: Record<string, string[]> };
+            if (!response.ok) throw new Error(result.message ?? Object.values(result.errors ?? {})[0]?.[0] ?? 'Availability could not be checked.');
+            available = result.available === true;
+        }
+        if (!available) { error.value = 'This date is unavailable. Please choose another.'; return; }
+        state.config.artistId = artist.value.id;
+        state.config.artistService = selectedService.value;
+        state.config.deliveryDate = date.value;
+        if (!state.config.packageSlug) state.config.packageSlug = 'vip-surprise';
+        booked.value = true;
+    } catch (exception) {
+        error.value = exception instanceof Error ? exception.message : 'Availability could not be checked. Please try again.';
+    } finally {
+        checkingAvailability.value = false;
+    }
 }
 function continueBooking() { bookingOpen.value = false; navigate('/checkout'); }
 </script>
@@ -43,5 +59,22 @@ function continueBooking() { bookingOpen.value = false; navigate('/checkout'); }
         <div class="lg:pt-5" data-hero><p class="eyebrow">{{ artist.role }} · Ethiopia</p><h1 class="mt-4 font-display text-5xl leading-tight text-emerald-dark sm:text-6xl">{{ artist.name }}</h1><p v-if="artist.stageName && artist.stageName !== artist.name" class="mt-2 text-sm text-charcoal/45">Also known as {{ artist.stageName }}</p><div class="mt-6 flex items-center gap-3 text-sm text-charcoal/55"><span class="text-gold">★★★★★</span><span>5.0</span><span>·</span><span>48 Kima surprises</span></div><p class="mt-7 text-base leading-8 text-charcoal/65">{{ artist.bio }}</p><blockquote class="my-8 border-l-2 border-gold pl-6 font-display text-2xl italic leading-relaxed text-emerald-dark">“The best surprises aren’t about grand gestures. They’re about making someone feel truly seen.”</blockquote><h2 class="font-display text-2xl text-emerald-dark">Book {{ artist.name.split(' ')[0] }} for</h2><div class="mt-4 grid gap-3 sm:grid-cols-2"><div v-for="service in artist.services" :key="service" class="flex items-center gap-3 rounded-xl border border-charcoal/10 bg-white p-4 text-sm font-semibold text-charcoal/70"><span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gold/15 text-gold-dark">✓</span>{{ service }}</div></div><div class="mt-8 rounded-2xl bg-emerald-dark p-6 text-ivory sm:p-7"><div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-center"><div><p class="text-xs uppercase tracking-widest text-ivory/50">Appearance fee from</p><p class="mt-2 font-display text-4xl text-gold">{{ formatMoney(state.currency === 'USD' ? artist.feeUsd : artist.feeEtb, state.currency) }}</p><p class="mt-2 text-xs text-ivory/45">Final quote depends on location and service.</p></div><button class="btn-gold shrink-0" :disabled="!artist.available" @click="openBooking">Check Availability →</button></div></div><div class="mt-6 flex items-start gap-3 rounded-xl bg-cream/70 p-4 text-xs leading-6 text-charcoal/55"><span class="text-gold-dark">◇</span><p>Your date is not charged until our coordinator confirms artist availability, location, and the final service details with you.</p></div></div>
     </div></div></section>
     <section v-if="related.length" class="border-t border-charcoal/10 bg-white py-16"><div class="site-container"><h2 class="mb-8 font-display text-3xl text-emerald-dark">You may also love</h2><div class="grid gap-6 sm:grid-cols-2"><AppLink v-for="item in related" :key="item.id" :href="`/artists/${item.slug}`" class="group flex items-center gap-5 rounded-2xl border border-charcoal/10 p-4 transition hover:border-gold"><img :src="item.avatar" :alt="item.name" class="h-24 w-24 rounded-xl object-cover object-top" /><div><p class="text-[10px] font-bold uppercase tracking-widest text-gold-dark">{{ item.role }}</p><h3 class="mt-1 font-display text-2xl text-emerald-dark">{{ item.name }}</h3><span class="mt-2 inline-block text-xs font-semibold text-charcoal/50">View profile →</span></div></AppLink></div></div></section>
-    <AppModal :open="bookingOpen" :title="booked ? 'Your artist is selected' : `Book ${artist.name}`" @close="bookingOpen = false"><div v-if="!booked"><p class="mb-6 text-sm leading-6 text-charcoal/55">Choose your preferred service and date. Availability is verified again securely at checkout.</p><div class="grid gap-4 sm:grid-cols-2"><div><label class="field-label" for="booking-name">Your name *</label><input id="booking-name" v-model="name" class="field" autocomplete="name" /></div><div><label class="field-label" for="booking-email">Email *</label><input id="booking-email" v-model="email" type="email" class="field" autocomplete="email" /></div><div><label class="field-label" for="booking-phone">Phone *</label><input id="booking-phone" v-model="phone" type="tel" class="field" autocomplete="tel" /></div><div><label class="field-label" for="booking-date">Preferred date *</label><input id="booking-date" v-model="date" type="date" :min="minDate" class="field" /><p v-if="unavailable" class="field-error">Artist unavailable on this date.</p></div></div><div class="mt-4"><label class="field-label" for="booking-service">Service</label><select id="booking-service" v-model="selectedService" class="field"><option v-for="service in artist.services" :key="service">{{ service }}</option></select></div><div class="mt-4"><label class="field-label" for="booking-message">Tell us about the occasion</label><textarea id="booking-message" v-model="message" class="field min-h-24" placeholder="Who is it for, and what would make it special?" /></div><p v-if="error" class="field-error mt-4" role="alert">{{ error }}</p><button class="btn-gold mt-6 w-full" @click="submitBooking">Request Availability</button></div><div v-else class="py-4 text-center"><span class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald/10 text-3xl text-emerald">✓</span><h3 class="mt-5 font-display text-3xl text-emerald-dark">Thank you, {{ name.split(' ')[0] }}.</h3><p class="mx-auto mt-3 max-w-sm text-sm leading-7 text-charcoal/55">Your selection for {{ date }} is ready. Continue to checkout to add recipient details and confirm your surprise.</p><div class="mt-6 rounded-xl bg-cream p-4 text-left text-sm"><div class="flex justify-between"><span class="text-charcoal/50">Artist</span><strong>{{ artist.name }}</strong></div><div class="mt-2 flex justify-between"><span class="text-charcoal/50">Service</span><strong>{{ selectedService }}</strong></div></div><button class="btn-forest mt-6 w-full" @click="continueBooking">Continue to Checkout →</button></div></AppModal>
+    <AppModal :open="bookingOpen" :title="booked ? 'Your artist is selected' : `Book ${artist.name}`" @close="bookingOpen = false">
+        <div v-if="!booked">
+            <p class="mb-6 text-sm leading-6 text-charcoal/55">Choose a service and date. We’ll check the live booking calendar before adding this selection to your checkout.</p>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <div><label class="field-label" for="booking-date">Preferred date *</label><input id="booking-date" v-model="date" type="date" :min="minDate" class="field" /><p v-if="unavailable" class="field-error">Artist unavailable on this date.</p></div>
+                <div><label class="field-label" for="booking-service">Service</label><select id="booking-service" v-model="selectedService" class="field"><option v-for="service in artist.services" :key="service">{{ service }}</option></select></div>
+            </div>
+            <p v-if="error" class="field-error mt-4" role="alert">{{ error }}</p>
+            <button class="btn-gold mt-6 w-full" :disabled="checkingAvailability" @click="submitBooking">{{ checkingAvailability ? 'Checking live availability…' : 'Check Availability' }}</button>
+        </div>
+        <div v-else class="py-4 text-center">
+            <span class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald/10 text-3xl text-emerald">✓</span>
+            <h3 class="mt-5 font-display text-3xl text-emerald-dark">Your date is available.</h3>
+            <p class="mx-auto mt-3 max-w-sm text-sm leading-7 text-charcoal/55">Your selection for {{ date }} is ready. Continue to checkout to add recipient details and confirm your surprise. Availability is verified again when the order is placed.</p>
+            <div class="mt-6 rounded-xl bg-cream p-4 text-left text-sm"><div class="flex justify-between"><span class="text-charcoal/50">Artist</span><strong>{{ artist.name }}</strong></div><div class="mt-2 flex justify-between"><span class="text-charcoal/50">Service</span><strong>{{ selectedService }}</strong></div></div>
+            <button class="btn-forest mt-6 w-full" @click="continueBooking">Continue to Checkout →</button>
+        </div>
+    </AppModal>
 </StoreLayout></template>

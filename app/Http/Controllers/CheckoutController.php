@@ -2,15 +2,64 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PaymentStatus;
+use App\Exceptions\PaymentException;
+use App\Models\Order;
+use App\Services\ChapaService;
 use App\Services\OrderPricing;
-use Illuminate\Http\RedirectResponse;
+use App\Support\OrderAccess;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
 
 class CheckoutController extends Controller
 {
-    public function store(Request $request, OrderPricing $pricing): RedirectResponse
+    public function store(Request $request, OrderPricing $pricing, ChapaService $chapa)
     {
-        $data = $request->validate([
+        $order = $pricing->place($this->validatedData($request), $request->user()?->id);
+        if ($order->payment_status === PaymentStatus::Paid) {
+            OrderAccess::grant($request, $order);
+            $request->session()->put('kima_clear_cart', true);
+
+            return redirect()->route('orders.track', ['order' => $order->order_number])
+                ->with('success', 'This order is already paid. No new payment was started.');
+        }
+
+        try {
+            return Inertia::location($chapa->initialize($order));
+        } catch (PaymentException $exception) {
+            report($exception);
+            throw ValidationException::withMessages(['checkout' => $exception->getMessage()]);
+        }
+    }
+
+    public function storeJson(Request $request, OrderPricing $pricing, ChapaService $chapa): JsonResponse
+    {
+        $order = $pricing->place($this->validatedData($request), $request->user()?->id);
+        if ($order->payment_status === PaymentStatus::Paid) {
+            return response()->json($this->payload($order, null));
+        }
+
+        try {
+            $checkoutUrl = $chapa->initialize($order);
+
+            return response()->json($this->payload($order->fresh(), $checkoutUrl), 201);
+        } catch (PaymentException $exception) {
+            report($exception);
+
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'order_number' => $order->order_number,
+            ], $exception->httpStatus);
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function validatedData(Request $request): array
+    {
+        return $request->validate([
+            'checkout_key' => ['required', 'uuid'],
             'buyer_mode' => ['required', 'in:local,diaspora'],
             'currency' => ['required', 'in:ETB,USD'],
             'buyer' => ['required', 'array'],
@@ -44,13 +93,19 @@ class CheckoutController extends Controller
             'addon_ids' => ['nullable', 'array', 'max:20'],
             'addon_ids.*' => ['integer', 'distinct'],
             'artist_id' => ['nullable', 'integer'],
+            'artist_service' => ['nullable', 'string', 'max:190'],
         ]);
+    }
 
-        $order = $pricing->place($data, $request->user()?->id);
-
-        return redirect()->route('orders.track', [
+    /** @return array<string, mixed> */
+    private function payload(Order $order, ?string $checkoutUrl): array
+    {
+        return [
             'order_number' => $order->order_number,
-            'email' => $order->buyer_email,
-        ])->with('success', 'Order received. Please complete payment to confirm your surprise.');
+            'checkout_url' => $checkoutUrl,
+            'payment_status' => $order->payment_status->value,
+            'currency' => $order->currency,
+            'total' => (float) $order->total_amount,
+        ];
     }
 }

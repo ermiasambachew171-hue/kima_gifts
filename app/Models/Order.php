@@ -20,6 +20,8 @@ class Order extends Model
         return [
             'delivery_date' => 'date',
             'is_anonymous' => 'boolean',
+            'inventory_committed_at' => 'datetime',
+            'inventory_restocked_at' => 'datetime',
             'proof_media_paths' => 'array',
             'buyer_mode' => BuyerMode::class,
             'artist_booking_status' => ArtistBookingStatus::class,
@@ -71,6 +73,11 @@ class Order extends Model
     public function histories(): HasMany
     {
         return $this->hasMany(OrderStatusHistory::class)->oldest();
+    }
+
+    public function paymentTransactions(): HasMany
+    {
+        return $this->hasMany(PaymentTransaction::class);
     }
 
     public function showcases(): HasMany

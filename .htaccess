@@ -1,0 +1,12 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Never serve credentials, dependency metadata, or the CLI bootstrap directly.
+    RewriteRule (^|/)(\.env(?:\..*)?|composer\.(?:json|lock)|artisan|phpunit\.xml)(?:/|$) - [F,L]
+
+    # Optional fallback for hosts whose document root cannot be changed to public/.
+    RewriteCond %{REQUEST_URI} !^/public(?:/|$)
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>

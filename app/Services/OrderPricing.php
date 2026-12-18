@@ -10,6 +10,7 @@ use App\Models\Order;
 use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -18,90 +19,125 @@ class OrderPricing
 {
     public function place(array $data, ?int $userId): Order
     {
-        return DB::transaction(function () use ($data, $userId): Order {
-            $quote = $this->quote($data, true);
-            $order = Order::create([
-                'order_number' => $this->uniqueOrderNumber(),
-                'user_id' => $userId,
-                'buyer_mode' => $data['buyer_mode'],
-                'buyer_name' => $data['buyer']['name'],
-                'buyer_email' => strtolower($data['buyer']['email']),
-                'buyer_phone' => $data['buyer']['phone'],
-                'buyer_country' => $data['buyer']['country'],
-                'buyer_city' => $data['buyer']['city'] ?? null,
-                'recipient_name' => $data['recipient']['name'],
-                'recipient_email' => $data['recipient']['email'] ?? null,
-                'recipient_phone' => $data['recipient']['phone'],
-                'recipient_alternate_phone' => $data['recipient']['alternate_phone'] ?? null,
-                'delivery_city' => $data['delivery']['city'],
-                'sub_city' => $data['delivery']['sub_city'] ?? '',
-                'nearby_landmark' => $data['delivery']['landmark'] ?? null,
-                'delivery_address' => $data['delivery']['address'],
-                'delivery_date' => $data['delivery']['date'],
-                'delivery_time_window' => $data['delivery']['time_window'],
-                'occasion' => $data['occasion'] ?? null,
-                'is_anonymous' => $data['is_anonymous'] ?? false,
-                'greeting_card_message' => $data['gift_message'] ?? null,
-                'special_instructions' => $data['delivery']['instructions'] ?? null,
-                'surprise_package_id' => $quote['package']?->id,
-                'artist_id' => $quote['artist']?->id,
-                'artist_booking_status' => $quote['artist'] ? ArtistBookingStatus::Pending : ArtistBookingStatus::NotRequired,
-                'currency' => $quote['currency'],
-                'subtotal' => $quote['subtotal'],
-                'package_fee' => $quote['package_fee'],
-                'artist_fee' => $quote['artist_fee'],
-                'addons_fee' => $quote['addons_fee'],
-                'delivery_fee' => $quote['delivery_fee'],
-                'total_amount' => $quote['total'],
-                'cost_gift_procurement' => $quote['procurement_cost'],
-                'payment_gateway' => 'chapa',
-                'payment_status' => PaymentStatus::Pending,
-                'chapa_tx_ref' => 'kima-'.Str::lower(Str::random(24)),
-                'status' => OrderStatus::OrderReceived,
-            ]);
+        $checkoutHash = hash('sha256', json_encode([$data, $userId], JSON_THROW_ON_ERROR));
 
-            foreach ($quote['items'] as $item) {
-                $order->items()->create([
-                    'product_id' => $item['product']->id,
-                    'product_name' => $item['product']->name,
-                    'selected_options' => $item['options'],
-                    'quantity' => $item['quantity'],
-                    'unit_price' => $item['unit_price'],
-                    'total_price' => $item['total'],
+        try {
+            return DB::transaction(function () use ($data, $userId, $checkoutHash): Order {
+                if (! blank($data['checkout_key'] ?? null)) {
+                    $existing = Order::where('checkout_key', $data['checkout_key'])->lockForUpdate()->first();
+                    if ($existing) {
+                        return $this->reuseExisting($existing, $checkoutHash);
+                    }
+                }
+
+                $quote = $this->quote($data, true);
+                $order = Order::create([
+                    'order_number' => $this->uniqueOrderNumber(),
+                    'checkout_key' => $data['checkout_key'] ?? null,
+                    'checkout_hash' => $checkoutHash,
+                    'user_id' => $userId,
+                    'buyer_mode' => $data['buyer_mode'],
+                    'buyer_name' => $data['buyer']['name'],
+                    'buyer_email' => strtolower($data['buyer']['email']),
+                    'buyer_phone' => $data['buyer']['phone'],
+                    'buyer_country' => $data['buyer']['country'],
+                    'buyer_city' => $data['buyer']['city'] ?? null,
+                    'recipient_name' => $data['recipient']['name'],
+                    'recipient_email' => $data['recipient']['email'] ?? null,
+                    'recipient_phone' => $data['recipient']['phone'],
+                    'recipient_alternate_phone' => $data['recipient']['alternate_phone'] ?? null,
+                    'delivery_city' => $data['delivery']['city'],
+                    'sub_city' => $data['delivery']['sub_city'] ?? '',
+                    'nearby_landmark' => $data['delivery']['landmark'] ?? null,
+                    'delivery_address' => $data['delivery']['address'],
+                    'delivery_date' => $data['delivery']['date'],
+                    'delivery_time_window' => $data['delivery']['time_window'],
+                    'occasion' => $data['occasion'] ?? null,
+                    'is_anonymous' => $data['is_anonymous'] ?? false,
+                    'greeting_card_message' => $data['gift_message'] ?? null,
+                    'special_instructions' => $data['delivery']['instructions'] ?? null,
+                    'surprise_package_id' => $quote['package']?->id,
+                    'artist_id' => $quote['artist']?->id,
+                    'artist_booking_status' => $quote['artist'] ? ArtistBookingStatus::Pending : ArtistBookingStatus::NotRequired,
+                    'artist_service' => $quote['artist'] ? ($data['artist_service'] ?? null) : null,
+                    'currency' => $quote['currency'],
+                    'subtotal' => $quote['subtotal'],
+                    'package_fee' => $quote['package_fee'],
+                    'artist_fee' => $quote['artist_fee'],
+                    'addons_fee' => $quote['addons_fee'],
+                    'delivery_fee' => $quote['delivery_fee'],
+                    'total_amount' => $quote['total'],
+                    'cost_gift_procurement' => $quote['procurement_cost'],
+                    'payment_gateway' => 'chapa',
+                    'payment_status' => PaymentStatus::Pending,
+                    'chapa_tx_ref' => 'kima-'.Str::lower(Str::random(24)),
+                    'status' => OrderStatus::OrderReceived,
                 ]);
-            }
 
-            foreach ($quote['addons'] as $addon) {
-                $order->addons()->create([
-                    'package_addon_id' => $addon->id,
-                    'name' => $addon->name,
-                    'unit_price' => $this->money($addon, $quote['currency']),
+                foreach ($quote['items'] as $item) {
+                    $order->items()->create([
+                        'product_id' => $item['product']->id,
+                        'product_name' => $item['product']->name,
+                        'selected_options' => $item['options'],
+                        'quantity' => $item['quantity'],
+                        'unit_price' => $item['unit_price'],
+                        'total_price' => $item['total'],
+                    ]);
+                }
+
+                foreach ($quote['addons'] as $addon) {
+                    $order->addons()->create([
+                        'package_addon_id' => $addon->id,
+                        'name' => $addon->name,
+                        'unit_price' => $this->money($addon, $quote['currency']),
+                    ]);
+                }
+
+                $order->histories()->create([
+                    'status' => OrderStatus::OrderReceived,
+                    'public_note' => 'We have received your order. Please complete secure payment to confirm it.',
+                    'internal_note' => 'Order created through the storefront.',
+                    'changed_by' => $userId,
                 ]);
+
+                if (($data['recipient']['save'] ?? false) && $userId) {
+                    $user = \App\Models\User::find($userId);
+                    $user?->savedRecipients()->updateOrCreate(
+                        ['phone' => $data['recipient']['phone']],
+                        [
+                            'name' => $data['recipient']['name'],
+                            'delivery_city' => $data['delivery']['city'],
+                            'sub_city' => $data['delivery']['sub_city'] ?? '',
+                            'nearby_landmark' => $data['delivery']['landmark'] ?? null,
+                            'delivery_address' => $data['delivery']['address'],
+                        ],
+                    );
+                }
+
+                return $order->fresh(['package', 'artist', 'items', 'addons', 'histories']);
+            });
+        } catch (QueryException $exception) {
+            if (! in_array((string) $exception->getCode(), ['23000', '23505'], true)
+                || blank($data['checkout_key'] ?? null)) {
+                throw $exception;
             }
 
-            $order->histories()->create([
-                'status' => OrderStatus::OrderReceived,
-                'public_note' => 'We have received your order. Please complete secure payment to confirm it.',
-                'internal_note' => 'Order created through the storefront.',
-                'changed_by' => $userId,
-            ]);
-
-            if (($data['recipient']['save'] ?? false) && $userId) {
-                $user = \App\Models\User::find($userId);
-                $user?->savedRecipients()->updateOrCreate(
-                    ['phone' => $data['recipient']['phone']],
-                    [
-                        'name' => $data['recipient']['name'],
-                        'delivery_city' => $data['delivery']['city'],
-                        'sub_city' => $data['delivery']['sub_city'] ?? '',
-                        'nearby_landmark' => $data['delivery']['landmark'] ?? null,
-                        'delivery_address' => $data['delivery']['address'],
-                    ],
-                );
+            $existing = Order::where('checkout_key', $data['checkout_key'])->first();
+            if (! $existing) {
+                throw $exception;
             }
 
-            return $order->fresh(['package', 'artist', 'items', 'addons', 'histories']);
-        });
+            return $this->reuseExisting($existing, $checkoutHash);
+        }
+    }
+
+    private function reuseExisting(Order $existing, string $checkoutHash): Order
+    {
+        if (! hash_equals((string) $existing->checkout_hash, $checkoutHash)) {
+            throw ValidationException::withMessages(['checkout_key' => 'This checkout session has changed. Please review your order again.']);
+        }
+
+        return $existing->fresh(['package', 'artist', 'items', 'addons', 'histories']);
     }
 
     /** @return array<string, mixed> */
@@ -159,22 +195,28 @@ class OrderPricing
             $items[] = compact('product', 'quantity', 'unitPrice', 'total') + ['unit_price' => $unitPrice, 'options' => $normalizedOptions];
         }
 
-        $package = $packageSlug ? SurprisePackage::active()->where('slug', $packageSlug)->first() : null;
+        $package = $packageSlug ? SurprisePackage::active()->where('slug', $packageSlug)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->first() : null;
         if ($packageSlug && ! $package) {
             throw ValidationException::withMessages(['package_slug' => 'This surprise package is no longer available.']);
         }
         $artist = null;
         if ($data['artist_id'] ?? null) {
-            $artist = Artist::find($data['artist_id']);
+            $artist = Artist::query()->when($lock, fn ($query) => $query->lockForUpdate())->find($data['artist_id']);
             if (! $package?->requires_artist || ! $artist?->isAvailableOn($data['delivery']['date'])) {
                 throw ValidationException::withMessages(['artist_id' => 'This artist is not available for the selected package and date.']);
+            }
+            if (filled($data['artist_service'] ?? null)
+                && ! in_array($data['artist_service'], $artist->available_services ?? [], true)) {
+                throw ValidationException::withMessages(['artist_service' => 'Choose a service offered by this artist.']);
             }
         }
         if ($package?->requires_artist && ! $artist) {
             throw ValidationException::withMessages(['artist_id' => 'Choose an artist for this surprise package.']);
         }
 
-        $addons = PackageAddon::active()->whereIn('id', $data['addon_ids'] ?? [])->get();
+        $addons = PackageAddon::active()->whereIn('id', $data['addon_ids'] ?? [])
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
         if ($addons->count() !== count(array_unique($data['addon_ids'] ?? []))) {
             throw ValidationException::withMessages(['addon_ids' => 'One or more add-ons are no longer available.']);
         }

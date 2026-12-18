@@ -162,9 +162,9 @@ class StorefrontData
     }
 
     /** @return array<string, mixed> */
-    public static function trackingOrder(Order $order): array
+    public static function trackingOrder(Order $order, bool $includePrivateDelivery = true): array
     {
-        return [
+        $data = [
             'orderNumber' => $order->order_number,
             'status' => $order->status->value,
             'statusLabel' => $order->status->label(),
@@ -182,6 +182,8 @@ class StorefrontData
             'package' => $order->package?->name,
             'artistName' => $order->artist?->name,
             'artistAvatar' => $order->artist?->avatarUrl(),
+            'artistBookingStatus' => $order->artist_booking_status->value,
+            'artistService' => $order->artist_service,
             'proofMedia' => array_values(array_filter(array_map(
                 fn (?string $path): ?string => Media::url($path),
                 $order->proof_media_paths ?? [],
@@ -193,5 +195,11 @@ class StorefrontData
                 'createdAt' => $history->created_at?->toIso8601String(),
             ])->values()->all(),
         ];
+
+        if (! $includePrivateDelivery) {
+            unset($data['recipientName'], $data['address'], $data['landmark'], $data['giftMessage'], $data['artistAvatar']);
+        }
+
+        return $data;
     }
 }

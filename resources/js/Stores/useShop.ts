@@ -1,7 +1,8 @@
 import { computed, reactive, watch } from 'vue';
 import type { CartConfig, CartItem, Currency, Product } from '@/Types';
 import { cartSubtotal, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
-import { addons, artists, packages } from '@/Lib/data';
+import { addons, artists, packages, pageProps } from '@/Lib/data';
+import { previewMode } from '@/Lib/environment';
 
 const STORAGE_KEY = 'kima-cart-v1';
 const CURRENCY_KEY = 'kima-currency';
@@ -30,7 +31,7 @@ const state = reactive<ShopState>({
     cartOpen: false,
     searchOpen: false,
     menuOpen: false,
-    config: { packageSlug: null, addonIds: [], artistId: null, deliveryDate: null },
+    config: { packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate: null },
 });
 
 let initialized = false;
@@ -39,7 +40,7 @@ export function useShop() {
     if (!initialized && typeof window !== 'undefined') {
         initialized = true;
         state.items = readStorage<CartItem[]>(STORAGE_KEY, []);
-        state.currency = readStorage<Currency>(CURRENCY_KEY, 'ETB');
+        state.currency = readStorage<Currency>(CURRENCY_KEY, pageProps().currency === 'USD' ? 'USD' : 'ETB');
     }
 
     watch(() => state.items, (items) => localStorage.setItem(STORAGE_KEY, JSON.stringify(items)), { deep: true });
@@ -82,11 +83,27 @@ export function useShop() {
 
     function clearCart() {
         state.items = [];
-        state.config = { packageSlug: null, addonIds: [], artistId: null, deliveryDate: null };
+        state.config = { packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate: null };
     }
 
     function toggleCurrency() {
-        state.currency = state.currency === 'ETB' ? 'USD' : 'ETB';
+        const previous = state.currency;
+        const next = previous === 'ETB' ? 'USD' : 'ETB';
+        state.currency = next;
+        if (previewMode) return;
+
+        const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));
+        const token = cookie ? decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)) : '';
+        void fetch('/api/v1/currency', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+            body: JSON.stringify({ currency: next }),
+        }).then((response) => {
+            if (!response.ok) throw new Error('Currency could not be saved.');
+        }).catch(() => {
+            state.currency = previous;
+        });
     }
 
     return {

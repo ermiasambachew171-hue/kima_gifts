@@ -41,7 +41,10 @@ return [
         'webhook_secret' => env('CHAPA_WEBHOOK_SECRET', env('CHAPA_SECRET_KEY')),
         'base_url' => env('CHAPA_BASE_URL', 'https://api.chapa.co'),
         'callback_url' => env('CHAPA_CALLBACK_URL'),
+        'return_url' => env('CHAPA_RETURN_URL'),
         'webhook_url' => env('CHAPA_WEBHOOK_URL'),
+        'mode' => env('CHAPA_MODE', 'test'),
+        'timeout' => (int) env('CHAPA_TIMEOUT', 15),
     ],
 
 ];
