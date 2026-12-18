@@ -29,7 +29,7 @@ npm ci
 npm run dev:preview
 ```
 
-The preview adapter uses clearly marked demo data and never represents a real payment. Production requests use Laravel routes and the Chapa integration.
+The preview adapter uses clearly marked demo data and never represents a real payment. Production requests use Laravel routes and database-backed catalog, account, order, and tracking data. Chapa payment handoff is the next milestone.
 
 ## Demo administration
 
@@ -46,6 +46,10 @@ php artisan migrate --seed
 
 Shield's destructive CLI commands are prohibited automatically when `APP_ENV=production`.
 
+## Storefront
+
+The storefront includes the luxury homepage, filterable catalog, configurable products, surprise-package builder, artist directory and booking selection, consented moments gallery, dual-audience checkout, authenticated customer dashboard, and credential-protected seven-stage tracking. Demo data is used only in the explicit Vite preview; Laravel requests use database-backed serializers and server-recalculated order totals.
+
 ## Verification
 
 ```bash
@@ -60,7 +64,7 @@ php artisan test
 
 ## Deployment
 
-See `DEPLOYMENT_YEGARA.md` for the cPanel/shared-hosting checklist. Public assets are compiled into `public/build`; sessions use the database, cache uses files, and queues run synchronously by default.
+The Yegara cPanel/shared-hosting deployment guide is added in the deployment milestone. Public assets are compiled into `public/build`; sessions use the database, cache uses files, and queues run synchronously by default.
 
 ## Asset credits
 

@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { router } from '@inertiajs/vue3';
+import StoreLayout from '@/Components/Layout/StoreLayout.vue';
+import AppLink from '@/Components/UI/AppLink.vue';
+import AppModal from '@/Components/UI/AppModal.vue';
+import { usePageTitle } from '@/Composables/usePageTitle';
+import { formatMoney } from '@/Lib/pricing';
+import { previewMode } from '@/Lib/environment';
+import { pageProps } from '@/Lib/data';
+
+type PageData = ReturnType<typeof pageProps>;
+type TrackingOrder = NonNullable<PageData['trackingOrder']>;
+
+usePageTitle('Track Your Order');
+const props = pageProps();
+const params = new URLSearchParams(window.location.search);
+const orderNumber = ref(params.get('order_number') ?? params.get('order') ?? props.trackingOrder?.orderNumber ?? '');
+const email = ref(params.get('email') ?? '');
+const demoSearched = ref(previewMode && (params.has('demo') || params.has('order')));
+const loading = ref(false);
+const error = ref(props.errors?.order_number?.[0] ?? props.errors?.email?.[0] ?? '');
+const feedbackOpen = ref(false);
+const feedbackRating = ref(5);
+const feedbackText = ref('');
+const feedbackSent = ref(false);
+const demoStage = ref(4);
+const stages = [
+    { title: 'Order Received', short: 'Received', description: 'We’ve received your order and sent a confirmation.', time: 'Dec 16, 9:42 AM', icon: 'M4 4h16v16H4V4Zm4 5h8M8 13h8' },
+    { title: 'Payment Confirmed', short: 'Paid', description: 'Your secure Chapa payment has been confirmed.', time: 'Dec 16, 9:44 AM', icon: 'M3 6h18v12H3V6Zm3 7h4m3 0h3' },
+    { title: 'Order Accepted', short: 'Accepted', description: 'Our team has accepted and scheduled your surprise.', time: 'Dec 16, 10:15 AM', icon: 'M12 3 4 7v5c0 5 3.5 8 8 9 4.5-1 8-4 8-9V7l-8-4Zm-3 9 2 2 4-4' },
+    { title: 'Gift Preparation', short: 'Preparing', description: 'Your gift is being quality checked and beautifully wrapped.', time: 'Dec 17, 11:30 AM', icon: 'M20 7 12 3 4 7v10l8 4 8-4V7Zm-8 4 8-4M4 7l8 4v10M8 5l8 4' },
+    { title: 'Artist & Surprise Arrangement', short: 'Arranging', description: 'Our coordinator is arranging your artist and surprise.', time: 'Today, 8:20 AM', icon: 'M9 18V6l10-2v12M9 9l10-2M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm10-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' },
+    { title: 'Out for Delivery / Event Live', short: 'On the way', description: 'Your surprise is on its way. We’ll notify you when it arrives.', time: 'Expected today, 2:00 PM', icon: 'M3 6h11v11H3V6Zm11 4h4l3 3v4h-7v-7ZM7 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm10 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z' },
+    { title: 'Completed', short: 'Delivered', description: 'Delivered with love. Photo and video proof will appear here.', time: 'Pending', icon: 'M3 7h4l2-3h6l2 3h4v13H3V7Zm9 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z' },
+];
+const statusKeys = ['order_received', 'payment_confirmed', 'order_accepted', 'gift_preparation', 'surprise_arrangement', 'out_for_delivery', 'completed'];
+const serverOrder = computed(() => props.trackingOrder);
+const searched = computed(() => previewMode ? demoSearched.value : !!serverOrder.value);
+const currentStage = computed(() => {
+    if (previewMode) return demoStage.value;
+    const index = statusKeys.indexOf(serverOrder.value?.status ?? '');
+    return index < 0 ? 0 : index;
+});
+const demoOrder: TrackingOrder = {
+    orderNumber: 'KG-DEMO-1001', status: 'surprise_arrangement', statusLabel: 'Artist & Surprise Arrangement', paymentStatus: 'paid', currency: 'ETB', total: 6450,
+    recipientName: 'Sara Bekele', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Near Friendship Center', landmark: 'Friendship Center', deliveryDate: '2026-12-18', deliveryTimeWindow: '14:00 - 16:00', giftMessage: 'Happy birthday, my love. So proud of you.', package: 'VIP Surprise', artistName: 'Teddy Afa', artistAvatar: '/images/ethiopian-artist.jpg', proofMedia: [],
+    history: stages.map((stage, index) => ({ status: statusKeys[index]!, label: stage.title, note: stage.description, createdAt: index <= 4 ? stage.time : null })),
+};
+const displayOrder = computed<TrackingOrder>(() => serverOrder.value && !previewMode ? serverOrder.value : {
+    ...demoOrder,
+    orderNumber: orderNumber.value || demoOrder.orderNumber,
+    status: statusKeys[currentStage.value]!,
+    statusLabel: stages[currentStage.value]!.title,
+});
+const progress = computed(() => currentStage.value / (stages.length - 1) * 100);
+function stageTime(index: number): string {
+    if (previewMode) return index <= demoStage.value ? stages[index]!.time : 'Pending';
+    const history = serverOrder.value?.history.find((item) => item.status === statusKeys[index]);
+    return history?.createdAt ? new Date(history.createdAt).toLocaleString() : 'Pending';
+}
+function stageDescription(index: number): string {
+    if (previewMode) return index <= demoStage.value ? stages[index]!.description : 'Waiting for the previous step.';
+    const history = serverOrder.value?.history.find((item) => item.status === statusKeys[index]);
+    return history?.note || (index <= currentStage.value ? stages[index]!.description : 'Waiting for the previous step.');
+}
+function track() {
+    error.value = '';
+    if (!orderNumber.value.trim()) { error.value = 'Enter your Kima order number.'; return; }
+    if (!previewMode && !email.value.includes('@')) { error.value = 'Enter the email used at checkout.'; return; }
+    loading.value = true;
+    if (previewMode) {
+        window.setTimeout(() => { loading.value = false; demoSearched.value = true; demoStage.value = orderNumber.value.toUpperCase().includes('COMPLETE') ? 6 : 4; }, 350);
+        return;
+    }
+    router.get('/track-order', { order_number: orderNumber.value, email: email.value }, { preserveState: true, preserveScroll: true, onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to find this order.'; }, onFinish: () => loading.value = false });
+}
+function sendFeedback() {
+    if (!feedbackText.value.trim()) return;
+    if (previewMode) { feedbackSent.value = true; return; }
+    router.post('/feedback', { order_number: displayOrder.value.orderNumber, email: email.value, rating: feedbackRating.value, comment: feedbackText.value }, { onSuccess: () => feedbackSent.value = true, onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to send feedback.'; } });
+}
+</script>
+
+<template><StoreLayout>
+    <section class="forest-gradient py-14 text-ivory"><div class="site-container text-center" data-hero><p class="eyebrow justify-center text-gold">Every step, shared with you</p><h1 class="mt-4 font-display text-5xl">Track Your Surprise</h1><p class="mx-auto mt-4 max-w-xl text-sm leading-7 text-ivory/60">From our door to their smile, follow your Kima order in real time.</p><form class="mx-auto mt-8 flex max-w-2xl flex-col gap-3 rounded-2xl bg-white p-3 text-left sm:flex-row" @submit.prevent="track"><div class="flex-1"><label for="tracking-number" class="sr-only">Order number</label><input id="tracking-number" v-model="orderNumber" class="field border-0" placeholder="Order number (e.g. KG-2026-0001)" /></div><div v-if="!previewMode" class="flex-1"><label for="tracking-email" class="sr-only">Checkout email</label><input id="tracking-email" v-model="email" type="email" class="field border-0" placeholder="Checkout email" /></div><button class="btn-gold shrink-0" :disabled="loading">{{ loading ? 'Finding…' : 'Track Order →' }}</button></form><p v-if="error" class="mt-3 text-xs text-red-200">{{ error }}</p><p class="mt-4 text-[11px] text-ivory/40">Your order number is in your confirmation email. <button v-if="previewMode" class="text-gold underline" @click="orderNumber = 'KG-DEMO-1001'; track()">Try a demo tracking number</button></p></div></section>
+    <section v-if="props.flash?.success" class="border-b border-gold/20 bg-gold/10"><div class="site-container py-4 text-center text-sm font-semibold text-emerald-dark">{{ props.flash.success }}</div></section>
+    <section v-if="searched" class="section-space bg-ivory"><div class="site-container max-w-5xl"><div v-if="displayOrder.paymentStatus === 'pending'" class="mb-6 rounded-xl border border-gold/30 bg-gold/10 px-5 py-4 text-sm leading-6 text-charcoal/65"><strong class="text-emerald-dark">Payment pending.</strong> Your order has been received, but it will not move into preparation until payment is confirmed.</div><div class="mb-8 flex flex-col justify-between gap-5 rounded-2xl border border-charcoal/10 bg-white p-6 sm:flex-row sm:items-center" data-reveal><div><div class="flex flex-wrap items-center gap-3"><h2 class="font-display text-3xl text-emerald-dark">{{ displayOrder.orderNumber.toUpperCase() }}</h2><span class="rounded-full bg-gold/15 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-gold-dark">{{ displayOrder.package || 'Gift Order' }}</span></div><p class="mt-2 text-sm text-charcoal/50">For <strong class="text-charcoal/70">{{ displayOrder.recipientName }}</strong> · {{ displayOrder.deliveryCity }} · {{ displayOrder.deliveryDate }}, {{ displayOrder.deliveryTimeWindow }}</p></div><div class="sm:text-right"><p class="text-[10px] font-bold uppercase tracking-widest text-charcoal/40">Order total</p><p class="mt-1 font-display text-2xl font-semibold text-emerald-dark">{{ formatMoney(displayOrder.total, displayOrder.currency) }}</p></div></div>
+        <div class="rounded-2xl border border-charcoal/10 bg-white p-6 shadow-sm sm:p-8" data-reveal><div class="mb-8 flex items-center justify-between"><div><p class="eyebrow">Live order journey</p><h2 class="mt-2 font-display text-2xl text-emerald-dark">{{ displayOrder.statusLabel }}</h2></div><span class="relative flex h-3 w-3"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-gold opacity-75" /><span class="relative inline-flex h-3 w-3 rounded-full bg-gold" /></span></div>
+            <div class="relative mb-10 hidden md:block"><div class="absolute left-[7%] right-[7%] top-6 h-1 rounded bg-charcoal/10" /><div class="absolute left-[7%] top-6 h-1 rounded bg-gold transition-all duration-700" :style="{ width: `${progress * 0.86}%` }" /><div class="relative grid grid-cols-7"><div v-for="(stage,index) in stages" :key="stage.title" class="flex flex-col items-center text-center"><span class="relative z-10 flex h-12 w-12 items-center justify-center rounded-full border-4 border-white transition" :class="index <= currentStage ? 'bg-emerald text-gold shadow-md' : 'bg-charcoal/10 text-charcoal/35'"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" :d="index < currentStage ? 'm5 12 4 4L19 6' : stage.icon" /></svg></span><p class="mt-3 text-[11px] font-bold leading-tight" :class="index <= currentStage ? 'text-emerald-dark' : 'text-charcoal/35'">{{ stage.short }}</p></div></div></div>
+            <div class="space-y-0"><div v-for="(stage,index) in stages" :key="stage.title" class="relative flex gap-5 pb-7 last:pb-0"><div v-if="index < stages.length - 1" class="absolute bottom-0 left-[19px] top-10 w-px" :class="index < currentStage ? 'bg-gold' : 'bg-charcoal/10'" /><span class="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full" :class="index < currentStage ? 'bg-emerald text-gold' : index === currentStage ? 'bg-gold text-emerald-dark ring-4 ring-gold/15' : 'bg-charcoal/5 text-charcoal/30'"><span v-if="index < currentStage">✓</span><svg v-else class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path :d="stage.icon" /></svg></span><div class="flex-1 pt-1"><div class="flex flex-col justify-between gap-1 sm:flex-row"><h3 class="text-sm font-bold" :class="index <= currentStage ? 'text-emerald-dark' : 'text-charcoal/35'">{{ stage.title }}</h3><span class="text-[11px]" :class="index <= currentStage ? 'text-charcoal/45' : 'text-charcoal/25'">{{ stageTime(index) }}</span></div><p class="mt-1.5 text-xs leading-5" :class="index <= currentStage ? 'text-charcoal/55' : 'text-charcoal/30'">{{ stageDescription(index) }}</p><div v-if="index === 4 && currentStage >= 4 && displayOrder.artistName" class="mt-3 flex items-center gap-3 rounded-xl bg-cream/70 p-3"><img :src="displayOrder.artistAvatar || '/images/ethiopian-artist.jpg'" :alt="displayOrder.artistName" class="h-10 w-10 rounded-full object-cover" /><div><p class="text-xs font-bold text-emerald-dark">{{ displayOrder.artistName }} · Artist assigned</p><p class="text-[10px] text-charcoal/45">{{ displayOrder.package }}</p></div><span class="ml-auto text-lg text-emerald">✓</span></div></div></div></div>
+        </div>
+        <div class="mt-6 grid gap-6 md:grid-cols-2"><div class="rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-xl text-emerald-dark">Delivery details</h3><div class="mt-4 space-y-3 text-xs leading-5 text-charcoal/55"><p><strong class="text-charcoal/75">Recipient:</strong> {{ displayOrder.recipientName }}</p><p><strong class="text-charcoal/75">Address:</strong> {{ displayOrder.address }}, {{ displayOrder.subCity }}<br />{{ displayOrder.deliveryCity }}<span v-if="displayOrder.landmark"><br />Near {{ displayOrder.landmark }}</span></p><p v-if="displayOrder.giftMessage"><strong class="text-charcoal/75">Gift message:</strong> <span class="font-display text-base italic">“{{ displayOrder.giftMessage }}”</span></p></div></div><div class="rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-xl text-emerald-dark">Need a hand?</h3><p class="mt-3 text-xs leading-6 text-charcoal/55">Our care team can help with delivery coordination or answer questions about your surprise.</p><a href="https://wa.me/251911234567" target="_blank" rel="noopener" class="btn-forest mt-5 w-full text-xs">Chat on WhatsApp</a><AppLink href="/contact" class="mt-3 block text-center text-xs font-semibold text-gold-dark underline underline-offset-4">Contact customer care</AppLink></div></div>
+        <div v-if="displayOrder.proofMedia.length" class="mt-6 rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-2xl text-emerald-dark">Proof of their smile</h3><div class="mt-4 grid gap-4 sm:grid-cols-2"><img v-for="media in displayOrder.proofMedia" :key="media" :src="media" alt="Delivery proof for this Kima order" class="aspect-video w-full rounded-xl object-cover" /></div></div>
+        <div v-if="currentStage === 6" class="mt-6 rounded-2xl bg-emerald-dark p-7 text-center text-ivory"><h3 class="font-display text-3xl">How did we do?</h3><p class="mt-2 text-sm text-ivory/60">Your feedback helps us make every moment better.</p><button class="btn-gold mt-5" @click="feedbackOpen = true; feedbackSent = false">Share Your Experience</button></div>
+    </div></section>
+    <section v-else class="section-space bg-ivory"><div class="site-container grid max-w-4xl gap-6 md:grid-cols-3"><div v-for="item in [{title:'Private & secure',text:'Verify with your order number and checkout email.'},{title:'Real-time updates',text:'Follow preparation, artist coordination, and delivery.'},{title:'Proof of the moment',text:'Photos and videos appear after your surprise is complete.'}]" :key="item.title" class="rounded-2xl border border-charcoal/10 bg-white p-6 text-center"><span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gold/15 text-xl text-gold-dark">✓</span><h2 class="mt-4 font-display text-xl text-emerald-dark">{{ item.title }}</h2><p class="mt-2 text-xs leading-6 text-charcoal/50">{{ item.text }}</p></div></div></section>
+    <AppModal :open="feedbackOpen" title="Share your Kima experience" @close="feedbackOpen = false"><div v-if="!feedbackSent" class="text-center"><p class="text-sm text-charcoal/55">How did your surprise make you feel?</p><div class="my-6 flex justify-center gap-2"><button v-for="star in 5" :key="star" class="text-4xl transition hover:scale-110" :class="star <= feedbackRating ? 'text-gold' : 'text-charcoal/15'" :aria-label="`${star} stars`" @click="feedbackRating = star">★</button></div><label for="feedback" class="field-label text-left">Tell us about the moment</label><textarea id="feedback" v-model="feedbackText" class="field min-h-28 text-left" placeholder="The best part was…" /><button class="btn-gold mt-5 w-full" @click="sendFeedback">Send Feedback</button></div><div v-else class="py-8 text-center"><span class="text-5xl text-emerald">✓</span><h3 class="mt-4 font-display text-3xl text-emerald-dark">Thank you for sharing.</h3><p class="mt-3 text-sm text-charcoal/55">Your words mean the world to our team.</p><button class="btn-outline mt-6" @click="feedbackOpen = false">Close</button></div></AppModal>
+</StoreLayout></template>

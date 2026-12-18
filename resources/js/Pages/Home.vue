@@ -1,14 +1,54 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
+import StoreLayout from '@/Components/Layout/StoreLayout.vue';
+import AppLink from '@/Components/UI/AppLink.vue';
+import SectionHeader from '@/Components/UI/SectionHeader.vue';
+import ProductCard from '@/Components/ProductCard.vue';
+import StarRating from '@/Components/UI/StarRating.vue';
+import { usePageTitle } from '@/Composables/usePageTitle';
+import { categories, products, artists, moments } from '@/Lib/data';
+import { demoTestimonials } from '@/Data/demo';
+
+usePageTitle('');
+const featured = computed(() => products().filter((product) => product.featured).slice(0, 4));
+const featuredArtist = computed(() => artists()[0]);
+const featuredMoment = computed(() => moments()[0]);
+const activeTestimonial = ref(0);
 </script>
 
-<template>
-    <Head title="Send Love. Create Memories." />
-    <main class="forest-gradient flex min-h-screen items-center justify-center px-6 text-center text-white">
-        <div>
-            <p class="eyebrow justify-center text-gold">Kima Gifts</p>
-            <h1 class="display-title mt-5 text-white sm:text-6xl">Send Love. Create Memories.</h1>
-            <p class="mx-auto mt-5 max-w-xl text-white/70">Thoughtful gifts and unforgettable surprises, delivered across Ethiopia.</p>
+<template><StoreLayout>
+    <section class="relative overflow-hidden bg-ivory">
+        <div class="pointer-events-none absolute -left-32 top-20 h-96 w-96 rounded-full bg-gold/10 blur-3xl" />
+        <div class="site-container grid min-h-[650px] items-center gap-12 py-14 lg:grid-cols-[0.92fr_1.08fr] lg:py-16">
+            <div class="relative z-10 max-w-xl">
+                <p class="eyebrow" data-hero>Thoughtful gifts. Unforgettable moments.</p>
+                <h1 class="mt-6 font-display text-[48px] font-medium leading-[1.06] tracking-[-0.035em] text-emerald-dark sm:text-6xl lg:text-[70px]" data-hero>Send Love.<br /><span class="italic text-gold-dark">Create Memories.</span></h1>
+                <p class="mt-6 max-w-lg text-base leading-8 text-charcoal/65 sm:text-lg" data-hero>From beautiful gifts to personal artist surprises, we help you make someone’s day — wherever you are in the world.</p>
+                <div class="mt-8 flex flex-col gap-3 sm:flex-row" data-hero><AppLink href="/products" class="btn-gold px-7">Shop Thoughtful Gifts <span aria-hidden="true">→</span></AppLink><AppLink href="/surprise-packages" class="btn-outline px-7">Plan a Surprise</AppLink></div>
+                <div class="mt-10 flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-charcoal/10 pt-6 text-xs font-medium text-charcoal/55" data-hero><span class="flex items-center gap-2"><span class="text-gold">✓</span> Delivery across Ethiopia</span><span class="flex items-center gap-2"><span class="text-gold">✓</span> Secure Chapa payments</span><span class="flex items-center gap-2"><span class="text-gold">✓</span> Photo proof included</span></div>
+            </div>
+            <div class="relative mx-auto w-full max-w-[650px] lg:mx-0" data-hero>
+                <div class="absolute -right-5 -top-5 h-28 w-28 rounded-full border border-gold/40 sm:-right-8 sm:-top-8 sm:h-40 sm:w-40" />
+                <div class="relative ml-auto aspect-[5/5.4] w-[92%] overflow-hidden rounded-t-[180px] rounded-b-2xl shadow-luxury sm:rounded-t-[240px]"><img src="/images/hero-surprise.jpg" alt="A carefully prepared Kima gift surprise with roses and elegant wrapping" class="h-full w-full object-cover" /><div class="absolute inset-0 bg-gradient-to-t from-emerald-deep/35 via-transparent to-transparent" /></div>
+                <div class="absolute -left-1 bottom-10 max-w-[230px] rounded-2xl border border-white/70 bg-ivory/95 p-4 shadow-luxury backdrop-blur sm:-left-6 sm:bottom-16 sm:p-5"><div class="flex items-center gap-3"><img src="/images/red-rose-gift-box.jpg" alt="" class="h-14 w-14 rounded-xl object-cover" /><div><p class="text-[10px] font-bold uppercase tracking-widest text-gold-dark">Made to be remembered</p><p class="mt-1 font-display text-lg leading-tight text-emerald-dark">Red Rose Gift Box</p></div></div><AppLink href="/products/red-rose-gift-box" class="mt-3 inline-flex text-xs font-bold text-emerald-dark underline decoration-gold underline-offset-4">Discover the gift →</AppLink></div>
+                <div class="absolute right-0 top-10 rounded-full border border-gold/30 bg-emerald-dark px-4 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-gold shadow-lg sm:right-2">With love, always</div>
+            </div>
         </div>
-    </main>
-</template>
+    </section>
+
+    <section class="border-y border-charcoal/10 bg-white"><div class="site-container grid grid-cols-2 divide-x divide-charcoal/10 py-7 text-center md:grid-cols-4"><div v-for="item in [{value:'1,200+',label:'Happy customers'},{value:'4.9/5',label:'Average rating'},{value:'15+',label:'Cities served'},{value:'100%',label:'Made with care'}]" :key="item.label" class="px-3 py-3"><p class="font-display text-2xl font-semibold text-emerald-dark sm:text-3xl">{{ item.value }}</p><p class="mt-1 text-[10px] font-semibold uppercase tracking-wider text-charcoal/45 sm:text-xs">{{ item.label }}</p></div></div></section>
+
+    <section class="section-space bg-ivory"><div class="site-container"><SectionHeader eyebrow="Find their perfect gift" title="A little something for every story" description="Thoughtfully selected gifts for life’s biggest moments and smallest reasons to smile." /><div class="grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3 lg:grid-cols-6"><AppLink v-for="category in categories()" :key="category.id" :href="`/products?category=${category.slug}`" class="group text-center" data-reveal><div class="relative mx-auto aspect-square overflow-hidden rounded-full border-4 border-white shadow-md transition duration-500 group-hover:-translate-y-2 group-hover:border-gold/40 group-hover:shadow-luxury"><img :src="category.image" :alt="category.name" class="h-full w-full object-cover transition duration-700 group-hover:scale-110" loading="lazy" /></div><h3 class="mt-4 text-xs font-bold leading-snug text-emerald-dark sm:text-sm">{{ category.name }}</h3><span class="mt-2 inline-block text-[10px] font-semibold uppercase tracking-wider text-gold-dark opacity-0 transition group-hover:opacity-100">Explore →</span></AppLink></div></div></section>
+
+    <section class="section-space bg-white"><div class="site-container"><div class="mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end" data-reveal><div><p class="eyebrow">Loved by our customers</p><h2 class="mt-4 font-display text-4xl text-emerald-dark md:text-5xl">Gifts that say it all</h2></div><AppLink href="/products" class="btn-outline self-start sm:self-auto">View all gifts <span>→</span></AppLink></div><div class="grid grid-cols-2 gap-x-4 gap-y-10 sm:gap-6 lg:grid-cols-4"><ProductCard v-for="product in featured" :key="product.id" :product="product" /></div></div></section>
+
+    <section class="section-space forest-gradient relative overflow-hidden text-ivory"><div class="absolute -right-24 -top-24 h-96 w-96 rounded-full border border-gold/10" /><div class="absolute -bottom-40 -left-20 h-96 w-96 rounded-full border border-gold/10" /><div class="site-container relative"><SectionHeader eyebrow="Simple from near or far" title="From your heart to their doorstep" description="We take care of every detail, so you can focus on the moment." /><div class="grid gap-8 md:grid-cols-3"><div v-for="(step,index) in [{title:'Choose their gift',text:'Browse thoughtful gifts or design a personal surprise package.',icon:'M20 7 12 3 4 7v10l8 4 8-4V7Zm-8 4 8-4M4 7l8 4v10'},{title:'Make it personal',text:'Add a heartfelt message, choose an artist, and plan the perfect timing.',icon:'M12 21s-8-4.8-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.2-8 11-8 11Z'},{title:'We create the moment',text:'We prepare, deliver, and send you photo proof of their smile.',icon:'M3 7h4l2-3h6l2 3h4v13H3V7Zm9 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z'}]" :key="step.title" class="relative rounded-2xl border border-white/10 bg-white/5 p-8 text-center backdrop-blur" data-reveal><span class="absolute right-5 top-4 font-display text-5xl text-gold/15">0{{ index + 1 }}</span><span class="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-gold/40 bg-gold/10 text-gold"><svg class="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4"><path stroke-linecap="round" stroke-linejoin="round" :d="step.icon"/></svg></span><h3 class="mt-6 font-display text-2xl">{{ step.title }}</h3><p class="mt-3 text-sm leading-7 text-ivory/60">{{ step.text }}</p></div></div><div class="mt-10 text-center" data-reveal><AppLink href="/surprise-packages" class="btn-gold">Create a Surprise <span>→</span></AppLink></div></div></section>
+
+    <section class="section-space overflow-hidden bg-cream/60"><div class="site-container grid items-center gap-12 lg:grid-cols-2"><div class="relative" data-reveal><div class="aspect-[4/4.3] overflow-hidden rounded-2xl shadow-luxury"><img :src="featuredArtist?.avatar" :alt="featuredArtist?.name" class="h-full w-full object-cover" loading="lazy" /></div><div class="absolute -bottom-6 -right-2 rounded-2xl bg-emerald-dark p-5 text-ivory shadow-xl sm:-right-6"><p class="text-[10px] font-bold uppercase tracking-widest text-gold">More than a gift</p><p class="mt-1 font-display text-2xl">A moment they’ll feel.</p></div></div><div class="lg:pl-8" data-reveal><p class="eyebrow">Kima artist surprises</p><h2 class="mt-5 font-display text-4xl leading-tight text-emerald-dark md:text-5xl">Some moments deserve<br /><span class="italic text-gold-dark">a personal touch.</span></h2><p class="mt-6 text-base leading-8 text-charcoal/65">Imagine their favorite Ethiopian artist wishing them happy birthday, singing their song, or handing over their gift in person. We make it happen.</p><ul class="mt-6 space-y-3 text-sm text-charcoal/75"><li v-for="item in ['Personal video messages and live performances','Birthdays, anniversaries, graduations & more','Verified artists, coordinated by our team']" :key="item" class="flex items-center gap-3"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-gold/20 text-xs text-gold-dark">✓</span>{{ item }}</li></ul><div class="mt-8 flex flex-wrap gap-3"><AppLink href="/artists" class="btn-forest">Meet our artists</AppLink><AppLink href="/surprise-packages" class="btn-outline">Explore packages</AppLink></div></div></div></section>
+
+    <section class="section-space bg-ivory"><div class="site-container"><SectionHeader eyebrow="Captured moments" title="Real people. Real smiles." :description="featuredMoment?.quote" /><div class="grid gap-6 md:grid-cols-3"><AppLink v-for="moment in moments().slice(0,3)" :key="moment.id" href="/moments" class="group relative aspect-[4/4.6] overflow-hidden rounded-2xl" data-reveal><img :src="moment.media" :alt="moment.title" class="h-full w-full object-cover transition duration-700 group-hover:scale-105" loading="lazy" /><div class="absolute inset-0 bg-gradient-to-t from-emerald-deep/90 via-emerald-deep/10 to-transparent" /><div class="absolute bottom-0 p-6 text-ivory"><div class="mb-3 text-sm tracking-[0.2em] text-gold">★★★★★</div><p class="font-display text-xl italic leading-relaxed">“{{ moment.quote }}”</p><p class="mt-4 text-xs font-bold uppercase tracking-wider">{{ moment.customerName }} <span class="font-normal text-ivory/60">· {{ moment.customerLocation }}</span></p></div></AppLink></div></div></section>
+
+    <section class="bg-white py-16"><div class="site-container max-w-4xl text-center" data-reveal><StarRating :rating="5" class="justify-center" /><blockquote class="mt-6 font-display text-2xl italic leading-relaxed text-emerald-dark sm:text-3xl">“{{ demoTestimonials[activeTestimonial]?.quote }}”</blockquote><p class="mt-5 text-sm font-bold text-charcoal">{{ demoTestimonials[activeTestimonial]?.name }} <span class="font-normal text-charcoal/45">— {{ demoTestimonials[activeTestimonial]?.location }}</span></p><div class="mt-6 flex justify-center gap-2"><button v-for="(_,index) in demoTestimonials" :key="index" class="h-2 rounded-full transition-all" :class="activeTestimonial === index ? 'w-8 bg-gold' : 'w-2 bg-charcoal/20'" :aria-label="`Show testimonial ${index + 1}`" @click="activeTestimonial = index" /></div></div></section>
+
+    <section class="bg-gold"><div class="site-container flex flex-col items-center justify-between gap-6 py-10 text-center md:flex-row md:text-left"><div><h2 class="font-display text-3xl text-emerald-deep">Someone special comes to mind?</h2><p class="mt-2 text-sm text-emerald-deep/70">Let’s make their day. We’ll handle the details.</p></div><AppLink href="/products" class="btn-forest shrink-0">Find their gift <span>→</span></AppLink></div></section>
+</StoreLayout></template>

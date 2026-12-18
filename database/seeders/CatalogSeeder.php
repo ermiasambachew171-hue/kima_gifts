@@ -84,7 +84,8 @@ class CatalogSeeder extends Seeder
                 'discount_price_usd' => $oldUsd ? $usd : null,
                 'procurement_cost_etb' => round($etb * 0.58, 2),
                 'procurement_cost_usd' => round($usd * 0.58, 2),
-                'stock_quantity' => 25, 'is_featured' => true, 'is_active' => true,
+                'stock_quantity' => 25, 'average_rating' => 4.8, 'reviews_count' => 24,
+                'is_featured' => true, 'is_active' => true,
                 'occasions' => ['Birthday', 'Anniversary', 'Holiday', 'Special Occasion'],
                 'gallery' => [$image],
             ]);

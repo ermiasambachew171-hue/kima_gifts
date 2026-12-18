@@ -23,6 +23,8 @@ class Product extends Model
             'is_featured' => 'boolean',
             'is_active' => 'boolean',
             'stock_quantity' => 'integer',
+            'average_rating' => 'decimal:1',
+            'reviews_count' => 'integer',
             'price_etb' => 'decimal:2',
             'price_usd' => 'decimal:2',
             'discount_price_etb' => 'decimal:2',

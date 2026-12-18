@@ -5,11 +5,11 @@ import tailwindcss from '@tailwindcss/vite';
 import laravel from 'laravel-vite-plugin';
 
 export default defineConfig(({ mode }) => {
-    const preview = mode === 'preview';
+    const preview = mode === 'preview' || mode === 'test';
 
     return {
         plugins: [
-            vue(),
+            vue({ template: { transformAssetUrls: false } }),
             tailwindcss(),
             ...(!preview ? [laravel({ input: ['resources/js/app.ts'], refresh: true })] : []),
         ],
@@ -26,6 +26,7 @@ export default defineConfig(({ mode }) => {
         preview: { host: '0.0.0.0', allowedHosts: true },
         build: {
             chunkSizeWarningLimit: 900,
+            ...preview ? { rollupOptions: { input: fileURLToPath(new URL('./index.html', import.meta.url)) } } : {},
         },
     };
 });

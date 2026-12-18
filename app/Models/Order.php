@@ -19,6 +19,7 @@ class Order extends Model
     {
         return [
             'delivery_date' => 'date',
+            'is_anonymous' => 'boolean',
             'proof_media_paths' => 'array',
             'buyer_mode' => BuyerMode::class,
             'artist_booking_status' => ArtistBookingStatus::class,

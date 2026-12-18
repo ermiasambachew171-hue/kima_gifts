@@ -8,7 +8,8 @@ import '@fontsource/playfair-display/600.css';
 import '@fontsource/playfair-display/700.css';
 import '@fontsource/playfair-display/600-italic.css';
 import { createApp, h, type DefineComponent } from 'vue';
-import { createInertiaApp } from '@inertiajs/vue3';
+import { createInertiaApp, router } from '@inertiajs/vue3';
+import { setPageProps } from '@/Lib/page';
 
 const pages = import.meta.glob<DefineComponent>('./Pages/**/*.vue');
 
@@ -20,6 +21,10 @@ createInertiaApp({
         return loadPage();
     },
     setup({ el, App, props, plugin }) {
+        setPageProps(props.initialPage.props as Record<string, unknown>);
+        router.on('navigate', (event) => {
+            setPageProps(event.detail.page.props as Record<string, unknown>);
+        });
         createApp({ render: () => h(App, props) }).use(plugin).mount(el);
     },
     progress: { color: '#d4af37', showSpinner: false },

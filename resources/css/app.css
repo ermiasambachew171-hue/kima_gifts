@@ -8,6 +8,10 @@
     --color-forest: #0d3b2e;
     --color-forest-dark: #072a21;
     --color-forest-deep: #051e18;
+    --color-emerald: #0d3b2e;
+    --color-emerald-dark: #072a21;
+    --color-emerald-deep: #051e18;
+    --color-sand: #eee5d8;
     --color-gold: #d4af37;
     --color-gold-dark: #b78a20;
     --color-gold-light: #f2df9b;
@@ -65,7 +69,29 @@
     .no-scrollbar { scrollbar-width: none; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .prose-luxury { @apply text-sm leading-7 text-sage; }
+    .icon-btn { @apply relative inline-flex size-10 items-center justify-center rounded-full text-emerald-dark transition hover:bg-gold/15 hover:text-gold-dark; }
+    .nav-link { @apply relative py-2 text-[13px] font-semibold text-charcoal/75 transition hover:text-emerald-dark; }
+    .nav-link::after { content: ''; @apply absolute bottom-0 left-0 h-px w-0 bg-gold transition-all duration-300; }
+    .nav-link:hover::after { @apply w-full; }
+    .footer-title { @apply mb-5 text-xs font-bold uppercase tracking-[0.2em] text-gold; }
+    .footer-link { @apply mb-3 block text-sm text-ivory/60 transition hover:text-gold; }
+    .footer-social { @apply flex h-9 w-9 items-center justify-center rounded-full border border-white/20 text-xs font-bold uppercase text-ivory/70 transition hover:border-gold hover:text-gold; }
+    .page-hero { @apply relative overflow-hidden bg-forest-deep py-16 text-center text-ivory sm:py-20 lg:py-24; }
+    .form-section { @apply rounded-2xl border border-charcoal/10 bg-white p-6 shadow-sm sm:p-8; }
+    .filter-link { @apply flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs font-medium text-charcoal/60 transition hover:bg-cream hover:text-emerald-dark; }
+    .filter-link.active { @apply bg-emerald text-ivory hover:bg-emerald hover:text-ivory; }
+    .filter-link span:last-child { @apply text-[10px] opacity-60; }
+    .step-number { @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gold/15 font-display text-xl font-bold text-gold-dark; }
+    .legal-title { @apply mb-3 mt-8 font-display text-2xl font-semibold text-emerald-dark first:mt-0; }
+    .legal-copy { @apply text-sm leading-8 text-charcoal/60; }
 }
+
+.fade-enter-active, .fade-leave-active { transition: opacity .25s ease; }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+.slide-left-enter-active, .slide-left-leave-active { transition: transform .3s ease; }
+.slide-left-enter-from, .slide-left-leave-to { transform: translateX(100%); }
+.slide-down-enter-active, .slide-down-leave-active { transition: opacity .2s ease, transform .2s ease; }
+.slide-down-enter-from, .slide-down-leave-to { opacity: 0; transform: translateY(-8px); }
 
 @keyframes soft-float {
     0%, 100% { transform: translateY(0) rotate(-2deg); }
