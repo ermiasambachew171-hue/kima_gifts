@@ -15,12 +15,17 @@ A cross-border and local Ethiopian e-commerce platform for thoughtful gifts, art
 composer install
 cp .env.example .env
 php artisan key:generate
-# Configure MySQL and Chapa credentials in .env
+# Configure MySQL, admin credentials, and optional Chapa test credentials in .env.
+# Keep ARENA_PREVIEW=false for an ordinary local HTTP installation.
 php artisan migrate --seed
+php artisan filament:assets
+php artisan storage:link
 npm ci
 npm run build
 php artisan serve
 ```
+
+On Windows with Laragon, use PHP 8.3+, MySQL 8+, and Node.js 22 LTS. Run the commands from the project directory in Laragon's terminal. Setting `APP_URL=http://127.0.0.1:8000` and using `php artisan serve --host=127.0.0.1 --port=8000` avoids additional Apache virtual-host configuration; Laragon can supply PHP and MySQL. If `storage:link` requires elevated privileges on Windows, rerun that command from an administrator terminal.
 
 For frontend-only preview development without PHP:
 

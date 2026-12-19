@@ -28,6 +28,7 @@ npm run test:php-syntax
 npm run build
 composer install --no-dev --prefer-dist --optimize-autoloader
 php artisan optimize:clear
+php artisan filament:assets
 
 mkdir -p dist
 archive="dist/kima-gifts-shared-hosting.zip"

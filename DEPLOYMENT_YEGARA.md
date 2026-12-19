@@ -27,6 +27,7 @@ npm run typecheck
 npm test
 npm run test:php-syntax
 npm run build
+php artisan filament:assets
 npm audit --audit-level=high
 ```
 
@@ -40,7 +41,7 @@ When PHP, Composer, Node, and a validated local `.env` are available, create the
 ./scripts/build-shared-hosting.sh
 ```
 
-The script creates `dist/kima-gifts-shared-hosting.zip`. It includes `vendor/` without development packages and the compiled `public/build/`; it excludes `.env`, Node modules, logs, sessions, uploaded `storage/app/public` and private `storage/app/private` media, public symlinks, and stale caches. It does not run PHPUnit, migrations, Chapa, or browser tests.
+The script creates `dist/kima-gifts-shared-hosting.zip`. It includes `vendor/` without development packages, the compiled `public/build/`, and the Filament assets published by `php artisan filament:assets`; it excludes `.env`, Node modules, logs, sessions, uploaded `storage/app/public` and private `storage/app/private` media, public symlinks, and stale caches. It does not run PHPUnit, migrations, Chapa, or browser tests.
 
 ## 3. Upload and choose the document root
 
@@ -163,6 +164,7 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Chapa 401/422:** check that keys and `CHAPA_MODE` belong to the same environment and that webhook secrets match exactly.
 - **Webhook 401:** verify the raw-body/`chapa-signature` configuration; never disable signature verification to make a test pass.
 - **Payment verified but inventory review required:** restock or correct the product, then advance the paid order through the protected workflow; do not create another payment attempt.
+- **Admin CSS/JS return 404:** run `php artisan filament:assets` after Composer install/update and include the generated `public/css/filament`, `public/js/filament`, and `public/fonts/filament` files in the release.
 - **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
 - **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
 - **Mail fails:** check SMTP credentials and synchronous-queue error logs before retrying customer actions.
