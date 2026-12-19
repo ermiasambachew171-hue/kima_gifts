@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\PaymentException;
+use App\Exceptions\PaymentVerificationPendingException;
 use App\Models\Order;
 use App\Services\ChapaService;
 use App\Support\OrderAccess;
@@ -28,8 +29,17 @@ class ChapaPaymentController extends Controller
 
     public function returnUrl(Request $request, ChapaService $chapa): RedirectResponse
     {
+        $order = null;
+
         try {
-            $order = $chapa->verifyAndRecord($this->reference($request));
+            $reference = $this->reference($request);
+            $order = $this->orderForReference($reference);
+            $order = $chapa->verifyAndRecord($reference);
+            if (! OrderAccess::allows($request, $order)) {
+                return redirect()->route('orders.track')
+                    ->with('success', 'Chapa verification completed. Enter your order number and checkout email or phone to view the verified status.');
+            }
+
             OrderAccess::grant($request, $order);
             if ($order->payment_status->value === 'paid') {
                 $request->session()->put('kima_clear_cart', true);
@@ -39,13 +49,65 @@ class ChapaPaymentController extends Controller
             }
 
             return redirect()->route('orders.track', ['order' => $order->order_number])
-                ->with('error', 'Payment has not been confirmed. You can retry securely from the tracking page.');
+                ->with('error', 'Payment has not been confirmed. Your order is saved; check its status again or retry securely from the tracking page.');
+        } catch (PaymentVerificationPendingException $exception) {
+            Log::info('Chapa return arrived before verification was available', ['order_id' => $order?->id]);
+
+            return $this->pendingRedirect($request, $order, $exception->getMessage());
         } catch (PaymentException $exception) {
-            Log::warning('Chapa return verification failed', ['message' => $exception->getMessage()]);
+            Log::warning('Chapa return verification failed', ['message' => $exception->getMessage(), 'order_id' => $order?->id]);
+            if ($order && OrderAccess::allows($request, $order)) {
+                OrderAccess::grant($request, $order);
+
+                return redirect()->route('orders.track', ['order' => $order->order_number])
+                    ->with('error', 'We could not verify this payment. No order has been marked as paid. Your order is saved; use Check payment status or contact support if money was deducted.');
+            }
 
             return redirect()->route('orders.track')
-                ->with('error', 'We could not verify this payment. No order has been marked as paid; please contact support if money was deducted.');
+                ->with('error', 'We could not verify this payment. No order has been marked as paid. Enter your order number and checkout email or phone to check its status, or contact support if money was deducted.');
         }
+    }
+
+    public function verify(Request $request, ChapaService $chapa): JsonResponse
+    {
+        $data = $request->validate([
+            'order_number' => ['required', 'string', 'max:40'],
+            'email' => ['nullable', 'email', 'max:190'],
+            'phone' => ['nullable', 'string', 'max:32'],
+        ]);
+        $order = Order::query()->where('order_number', $data['order_number'])->first();
+        if (! $order || ! OrderAccess::allows($request, $order, $data['email'] ?? null, $data['phone'] ?? null)) {
+            throw ValidationException::withMessages(['order_number' => 'We could not verify this order.']);
+        }
+        if ($order->payment_gateway !== 'chapa') {
+            throw ValidationException::withMessages(['order_number' => 'This order does not use Chapa payment verification.']);
+        }
+
+        try {
+            $order = $chapa->verifyAndRecord((string) $order->chapa_tx_ref);
+        } catch (PaymentVerificationPendingException $exception) {
+            return response()->json([
+                'status' => 'pending',
+                'paid' => false,
+                'message' => $exception->getMessage(),
+            ], 202);
+        } catch (PaymentException $exception) {
+            return $this->paymentError($exception);
+        }
+
+        OrderAccess::grant($request, $order);
+        if ($order->payment_status->value === 'paid') {
+            $request->session()->put('kima_clear_cart', true);
+        }
+
+        return response()->json([
+            'status' => $order->payment_status->value,
+            'paid' => $order->payment_status->value === 'paid',
+            'orderStatus' => $order->status->value,
+            'message' => $order->payment_status->value === 'paid'
+                ? 'Payment verified. Your Kima order is confirmed.'
+                : 'Payment has not been confirmed yet. No order has been marked as paid.',
+        ]);
     }
 
     public function retry(Request $request, ChapaService $chapa)
@@ -110,6 +172,26 @@ class ChapaPaymentController extends Controller
         return $reference;
     }
 
+    private function orderForReference(string $reference): ?Order
+    {
+        return Order::query()->where('chapa_tx_ref', $reference)
+            ->orWhereHas('paymentTransactions', fn ($query) => $query->where('tx_ref', $reference))
+            ->first();
+    }
+
+    private function pendingRedirect(Request $request, ?Order $order, string $message): RedirectResponse
+    {
+        if ($order && OrderAccess::allows($request, $order)) {
+            OrderAccess::grant($request, $order);
+
+            return redirect()->route('orders.track', ['order' => $order->order_number, 'payment_check' => 1])
+                ->with('error', $message);
+        }
+
+        return redirect()->route('orders.track')
+            ->with('error', $message.' Enter your order number and checkout email or phone to check again.');
+    }
+
     private function validSignature(Request $request, string $secret): bool
     {
         $chapaSignature = $request->header('chapa-signature');
@@ -123,7 +205,7 @@ class ChapaPaymentController extends Controller
 
     private function paymentError(PaymentException $exception): JsonResponse
     {
-        if ($exception->httpStatus >= 500) {
+        if ($exception->httpStatus >= 500 && ! $exception instanceof PaymentVerificationPendingException) {
             report($exception);
         }
 

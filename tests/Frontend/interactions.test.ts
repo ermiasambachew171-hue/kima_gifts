@@ -6,7 +6,11 @@ import Catalog from '../../resources/js/Pages/Catalog.vue';
 import SurprisePackages from '../../resources/js/Pages/SurprisePackages.vue';
 import Checkout from '../../resources/js/Pages/Checkout.vue';
 import Moments from '../../resources/js/Pages/Moments.vue';
+import Register from '../../resources/js/Pages/Register.vue';
+import Contact from '../../resources/js/Pages/Contact.vue';
+import TrackOrder from '../../resources/js/Pages/TrackOrder.vue';
 import { demoProducts } from '../../resources/js/Data/demo';
+import { legalDocuments } from '../../resources/js/Data/legal';
 import { useShop } from '../../resources/js/Stores/useShop';
 
 vi.mock('gsap', () => ({ default: { registerPlugin: vi.fn(), context: (callback: () => void) => { callback(); return { revert: vi.fn() }; }, utils: { toArray: () => [] }, from: vi.fn() } }));
@@ -83,9 +87,12 @@ describe('storefront interactions', () => {
 
     it('filters captured moments by both tier and artist', async () => {
         await mount(Moments, '/moments');
-        const artist = host.querySelector<HTMLSelectElement>('select[aria-label="Filter moments by artist"]')!;
-        artist.value = 'Teddy Afa';
-        artist.dispatchEvent(new Event('change'));
+        const artist = host.querySelector<HTMLElement>('.app-select')!;
+        artist.querySelector<HTMLElement>('.multiselect-wrapper')!.click();
+        await nextTick();
+        const option = [...document.body.querySelectorAll<HTMLElement>('.multiselect-option')]
+            .find((item) => item.textContent?.trim() === 'Teddy Afa')!;
+        option.click();
         await nextTick();
 
         expect(host.textContent).toContain('A Birthday Across Borders');
@@ -107,6 +114,160 @@ describe('storefront interactions', () => {
         local.click();
         await nextTick();
         expect(shop.state.currency).toBe('ETB');
+    });
+
+    it('combines configured individual gifts and package add-ons in the total', async () => {
+        await mount(SurprisePackages, '/surprise-packages');
+        const giftArticle = () => [...host.querySelectorAll<HTMLElement>('article')]
+            .find((article) => article.textContent?.includes('Red Rose Gift Box'))!;
+        const choose = async (selectIndex: number, label: string) => {
+            const select = giftArticle().querySelectorAll<HTMLElement>('.app-select')[selectIndex]!;
+            select.querySelector<HTMLElement>('.multiselect-wrapper')!.click();
+            await nextTick();
+            const option = [...document.body.querySelectorAll<HTMLElement>('.multiselect-option')]
+                .find((item) => item.textContent?.includes(label))!;
+            option.click();
+            await nextTick();
+        };
+        await choose(0, '24 Roses');
+        await choose(1, 'Luxury Gold');
+        const add = [...giftArticle().querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Add gift'))!;
+        add.click();
+        await nextTick();
+
+        const shop = useShop();
+        expect(shop.state.items).toHaveLength(1);
+        expect(shop.state.items[0]!.selectedOptions).toEqual({ 101: 1012, 102: 1022 });
+        expect(shop.unitPrice(shop.state.items[0]!)).toBe(2500);
+
+        const standard = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Standard Surprise'))!;
+        standard.click();
+        await nextTick();
+        const addon = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Handwritten Greeting Card'))!;
+        addon.click();
+        await nextTick();
+
+        expect(shop.state.config.packageSlug).toBe('standard-surprise');
+        expect(shop.state.config.addonIds).toEqual([1]);
+        expect(host.textContent).toContain('ETB 3,250');
+    });
+
+    it('caps gift quantities across the bag and supports removal from the picker', async () => {
+        const product = demoProducts[3]!;
+        const originalStock = product.stock;
+        product.stock = 2;
+        try {
+            const shop = useShop();
+            shop.addItem(product, 1, {});
+            shop.state.cartOpen = false;
+            await mount(SurprisePackages, '/surprise-packages');
+            const article = () => [...host.querySelectorAll<HTMLElement>('article')]
+                .find((item) => item.textContent?.includes('Chocolate Gift Box'))!;
+            expect(article().textContent).toContain('1 remaining · 2 total');
+            const increase = [...article().querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.getAttribute('aria-label') === 'Increase gift quantity')!;
+            expect(increase.disabled).toBe(true);
+
+            const add = [...article().querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.textContent?.includes('Add gift'))!;
+            add.click();
+            await nextTick();
+            expect(shop.state.items[0]!.quantity).toBe(2);
+            expect(article().textContent).toContain('0 remaining · 2 total');
+            expect([...article().querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.textContent?.includes('Add gift'))!.disabled).toBe(true);
+
+            const remove = [...host.querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.getAttribute('aria-label') === 'Remove Chocolate Gift Box')!;
+            remove.click();
+            await nextTick();
+            expect(shop.state.items).toHaveLength(0);
+            expect(article().textContent).toContain('2 remaining · 2 total');
+        } finally {
+            product.stock = originalStock;
+        }
+    });
+
+    it('opens reconciled legal copy without clearing registration input', async () => {
+        await mount(Register, '/register');
+        const values: Record<string, string> = {
+            'register-name': 'Aster Bekele',
+            'register-email': 'aster@example.com',
+            'register-password': 'thoughtful-pass',
+            'register-confirm': 'thoughtful-pass',
+        };
+        for (const [id, value] of Object.entries(values)) {
+            const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+        }
+        await nextTick();
+
+        const terms = [...host.querySelectorAll<HTMLAnchorElement>('a[href="/terms"]')]
+            .find((link) => link.parentElement?.textContent?.includes('By creating an account'))!;
+        terms.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await nextTick();
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog).not.toBeNull();
+        expect(dialog.textContent).toContain(legalDocuments.terms.title);
+        for (const section of legalDocuments.terms.sections) {
+            expect(dialog.textContent).toContain(section.title);
+            expect(dialog.textContent).toContain(section.body);
+        }
+        expect(window.location.pathname).toBe('/register');
+        for (const [id, value] of Object.entries(values)) {
+            expect(host.querySelector<HTMLInputElement>(`#${id}`)!.value).toBe(value);
+        }
+
+        const done = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Done — return to my form'))!;
+        done.click();
+        await nextTick();
+        for (const [id, value] of Object.entries(values)) {
+            expect(host.querySelector<HTMLInputElement>(`#${id}`)!.value).toBe(value);
+        }
+    });
+
+    it('does not claim a contact message was sent in static preview', async () => {
+        await mount(Contact, '/contact');
+        for (const [id, value] of Object.entries({
+            'contact-name': 'Aster Bekele',
+            'contact-email': 'aster@example.com',
+            'contact-message': 'Please help with my existing order.',
+        })) {
+            const input = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#${id}`)!;
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+        }
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await nextTick();
+
+        expect(host.textContent).toContain('Static preview only');
+        expect(host.textContent).toContain('contact delivery is unavailable');
+        expect(host.textContent).not.toContain('Message received.');
+        expect(host.querySelector<HTMLInputElement>('#contact-name')!.value).toBe('Aster Bekele');
+    });
+
+    it('labels static preview checkout and tracking as simulations, never Chapa charges', async () => {
+        await mount(Checkout, '/checkout');
+        expect(host.textContent).toContain('Static preview only');
+        expect(host.textContent).toContain('Local simulator · never a real charge');
+        expect(host.textContent).not.toContain('Chapa encrypted checkout');
+        app?.unmount();
+        app = undefined;
+        host.remove();
+        document.body.innerHTML = '';
+        host = document.createElement('div');
+        document.body.appendChild(host);
+
+        await mount(TrackOrder, '/track-order?order=KG-DEMO-1001&demo=1');
+        expect(host.textContent).toContain('Local demo order — no real payment occurred.');
+        expect(host.textContent).toContain('No Chapa request or real charge occurred.');
+        expect(host.textContent).not.toContain('Your secure Chapa payment has been confirmed.');
     });
 
     it('requires an artist before continuing a VIP surprise', async () => {

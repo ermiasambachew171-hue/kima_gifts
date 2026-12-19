@@ -44,6 +44,9 @@ return [
         'return_url' => env('CHAPA_RETURN_URL'),
         'webhook_url' => env('CHAPA_WEBHOOK_URL'),
         'mode' => env('CHAPA_MODE', 'test'),
+        // Separate local simulator. It also requires APP_ENV=local, test mode,
+        // and blank Chapa public/secret keys at runtime.
+        'demo_enabled' => env('CHAPA_DEMO_ENABLED', false),
         'timeout' => (int) env('CHAPA_TIMEOUT', 15),
     ],
 

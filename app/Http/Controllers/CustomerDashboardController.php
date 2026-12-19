@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\OrderStatus;
 use App\Models\SavedRecipient;
+use App\Rules\ValidPhoneNumber;
 use App\Support\StorefrontData;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -50,7 +51,7 @@ class CustomerDashboardController extends Controller
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'phone' => ['required', 'string', 'max:32'],
+            'phone' => ['required', 'string', 'max:32', new ValidPhoneNumber],
             'city' => ['required', 'string', 'max:100'],
             'subCity' => ['nullable', 'string', 'max:100'],
             'relation' => ['nullable', 'string', 'max:60'],
@@ -87,7 +88,7 @@ class CustomerDashboardController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:190', Rule::unique('users')->ignore($user->id)],
-            'phone' => ['nullable', 'string', 'max:32'],
+            'phone' => ['nullable', 'string', 'max:32', new ValidPhoneNumber],
             'country' => ['nullable', 'string', 'max:80'],
         ]);
         $user->update($data);

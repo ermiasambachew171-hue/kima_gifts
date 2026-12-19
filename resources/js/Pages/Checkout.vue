@@ -2,15 +2,26 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
-import AppLink from '@/Components/UI/AppLink.vue';
+import LegalLink from '@/Components/UI/LegalLink.vue';
+import FormField from '@/Components/UI/FormField.vue';
+import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
+import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
+import PhoneField from '@/Components/UI/PhoneField.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
 import { useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
-import { addons, artists, packages, products } from '@/Lib/data';
+import { addons, artists, packages, products, pageProps } from '@/Lib/data';
 import { navigate, previewMode } from '@/Lib/environment';
-import type { CartTotals, Currency } from '@/Types';
+import type { CartItem, CartTotals, Currency } from '@/Types';
 
 usePageTitle('Secure Checkout');
+const page = pageProps();
+const demoPayment = computed(() => previewMode || page.paymentMode === 'demo');
+const paymentNoticeTitle = computed(() => previewMode ? 'Static preview simulation · no real payment' : 'Local demo checkout · no real payment');
+const paymentNoticeBody = computed(() => previewMode
+    ? 'Continue to a clearly marked demo tracking page. No order is sent to Laravel, no Chapa request is made, and no money moves.'
+    : 'You’ll review a clearly marked simulator. It never contacts Chapa or moves money, and it cannot run in production.');
+const paymentButtonLabel = computed(() => previewMode ? 'Explore Demo Tracking' : demoPayment.value ? 'Continue to Demo Payment' : 'Continue to Payment');
 const { state, itemCount, subtotal: estimatedSubtotal, packageFee: estimatedPackageFee, artistFee: estimatedArtistFee, addonsFee: estimatedAddonsFee, deliveryFee: estimatedDeliveryFee, total: estimatedTotal, unitPrice, clearCart, setCurrency } = useShop();
 // Refresh persisted display data and estimates from the current server catalog.
 // Unknown/unpublished products are left for the server quote to reject.
@@ -20,6 +31,7 @@ state.items.forEach((item) => {
 });
 const serverQuote = ref<CartTotals | null>(null);
 const serverItemTotals = ref<number[]>([]);
+const serverAddonPrices = ref<Record<number, number>>({});
 const quotedKey = ref('');
 const quoting = ref(false);
 const quoteError = ref('');
@@ -32,6 +44,7 @@ const submitting = ref(false);
 const initialBuyerMode: 'local' | 'diaspora' = state.currency === 'USD' ? 'diaspora' : 'local';
 const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
 const saveRecipient = ref(true);
+const phoneValidity = reactive({ buyer: false, recipient: false, alternate: true });
 const form = reactive({
     buyerName: '', buyerEmail: '', buyerPhone: '', buyerCountry: initialBuyerMode === 'local' ? 'Ethiopia' : '', buyerCity: 'Addis Ababa',
     recipientName: '', recipientPhone: '', recipientEmail: '', alternatePhone: '',
@@ -60,6 +73,14 @@ const artistFee = computed(() => quoteCurrent.value ? serverQuote.value!.artistF
 const addonsFee = computed(() => quoteCurrent.value ? serverQuote.value!.addonsFee : estimatedAddonsFee.value);
 const deliveryFee = computed(() => quoteCurrent.value ? serverQuote.value!.deliveryFee : estimatedDeliveryFee.value);
 const total = computed(() => quoteCurrent.value ? serverQuote.value!.total : estimatedTotal.value);
+const countryOptions: SelectOption[] = ['Ethiopia', 'United States', 'Canada', 'United Kingdom', 'Germany', 'United Arab Emirates', 'Australia', 'Other'].map((value) => ({ label: value, value }));
+const cityOptions: SelectOption[] = ['Addis Ababa', 'Adama', 'Hawassa', 'Bahir Dar', 'Dire Dawa', 'Mekelle', 'Jimma', 'Gondar'].map((value) => ({ label: value, value }));
+const timeOptions: SelectOption[] = ['08:00 - 10:00', '10:00 - 12:00', '12:00 - 14:00', '14:00 - 16:00', '16:00 - 18:00'].map((value) => ({ label: value, value }));
+const occasionOptions: SelectOption[] = ['Birthday', 'Anniversary', 'Wedding', 'Graduation', 'New Baby', 'Holiday', 'Just Because', 'Get Well Soon'].map((value) => ({ label: value, value }));
+const senderOptions: SelectOption[] = [{ label: 'Include my name', value: false }, { label: 'Send anonymously', value: true }];
+const buyerPhoneCountry = computed(() => ({
+    Ethiopia: 'ET', 'United States': 'US', Canada: 'CA', 'United Kingdom': 'GB', Germany: 'DE', 'United Arab Emirates': 'AE', Australia: 'AU',
+}[form.buyerCountry] ?? (buyerMode.value === 'local' ? 'ET' : 'US')));
 
 function xsrfToken(): string {
     const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));
@@ -71,6 +92,7 @@ async function refreshQuote(): Promise<boolean> {
     const key = quoteKey.value;
     serverQuote.value = null;
     serverItemTotals.value = [];
+    serverAddonPrices.value = {};
     quotedKey.value = '';
     quoteError.value = '';
     if (!hasShippableItems.value || previewMode) {
@@ -88,6 +110,7 @@ async function refreshQuote(): Promise<boolean> {
             currency: Currency; subtotal: number; package_fee: number; artist_fee: number;
             addons_fee: number; delivery_fee: number; total: number;
             items?: Array<{ product_id: number; total: number }>;
+            addons?: Array<{ id: number; name: string; unit_price?: number }>;
             message?: string; errors?: Record<string, string[]>;
         };
         if (version !== quoteVersion) return false;
@@ -100,6 +123,7 @@ async function refreshQuote(): Promise<boolean> {
         // OrderPricing preserves the submitted line order, including multiple
         // configurations of one product. Product ID alone is not a line key.
         serverItemTotals.value = (result.items ?? []).map((item) => Number(item.total));
+        serverAddonPrices.value = Object.fromEntries((result.addons ?? []).map((addon) => [addon.id, Number(addon.unit_price ?? 0)]));
         quotedKey.value = key;
         return true;
     } catch (exception) {
@@ -129,6 +153,17 @@ function itemTotal(index: number, fallback: number): number {
     return quoteCurrent.value ? serverItemTotals.value[index] ?? fallback : fallback;
 }
 
+function itemOptions(item: CartItem): string[] {
+    return item.product.attributes.flatMap((attribute) => {
+        const option = attribute.options.find((candidate) => candidate.id === Number(item.selectedOptions[attribute.id]));
+        return option ? [`${attribute.name}: ${option.label}`] : [];
+    });
+}
+
+function addonPrice(id: number, fallback: number): number {
+    return quoteCurrent.value && serverAddonPrices.value[id] !== undefined ? serverAddonPrices.value[id]! : fallback;
+}
+
 function setBuyerMode(mode: 'local' | 'diaspora'): void {
     buyerMode.value = mode;
     form.buyerCountry = mode === 'local' ? 'Ethiopia' : '';
@@ -152,12 +187,13 @@ function validateStep(current: number): boolean {
     if (current === 1) {
         if (!form.buyerName.trim()) next.buyerName = 'Enter the buyer’s full name.';
         if (!/^\S+@\S+\.\S+$/.test(form.buyerEmail)) next.buyerEmail = 'Enter a valid email address.';
-        if (form.buyerPhone.replace(/\D/g, '').length < 9) next.buyerPhone = 'Enter a valid phone number.';
+        if (form.buyerPhone.replace(/\D/g, '').length < 9 || !phoneValidity.buyer) next.buyerPhone = 'Enter a valid phone number.';
         if (buyerMode.value === 'diaspora' && !form.buyerCountry) next.buyerCountry = 'Select your country.';
     }
     if (current === 2) {
         if (!form.recipientName.trim()) next.recipientName = 'Enter the recipient’s full name.';
-        if (form.recipientPhone.replace(/\D/g, '').length < 9) next.recipientPhone = 'Enter a valid recipient phone number.';
+        if (form.recipientPhone.replace(/\D/g, '').length < 9 || !phoneValidity.recipient) next.recipientPhone = 'Enter a valid recipient phone number.';
+        if (form.alternatePhone && !phoneValidity.alternate) next.alternatePhone = 'Enter a valid alternate phone number.';
         if (!form.deliveryCity) next.deliveryCity = 'Choose a delivery city.';
         if (!form.address.trim()) next.address = 'Enter a delivery address or helpful location.';
         if (!form.deliveryDate) next.deliveryDate = 'Choose a delivery date.';
@@ -209,12 +245,115 @@ async function submitOrder(): Promise<void> {
 }
 </script>
 
-<template><StoreLayout>
-    <section class="border-b border-charcoal/10 bg-white"><div class="site-container py-8"><div class="flex flex-col justify-between gap-5 sm:flex-row sm:items-center"><div><p class="eyebrow">Almost there</p><h1 class="mt-2 font-display text-4xl text-emerald-dark">Secure Checkout</h1></div><div class="flex items-center gap-2 text-xs font-semibold"><template v-for="(label,index) in ['Buyer','Recipient','Review']" :key="label"><span class="flex items-center gap-2" :class="step >= index + 1 ? 'text-emerald-dark' : 'text-charcoal/35'"><span class="flex h-7 w-7 items-center justify-center rounded-full" :class="step >= index + 1 ? 'bg-emerald text-ivory' : 'bg-charcoal/10'">{{ step > index + 1 ? '✓' : index + 1 }}</span>{{ label }}</span><span v-if="index < 2" class="h-px w-6 bg-charcoal/15 sm:w-10" /></template></div></div></div></section>
-    <section class="bg-ivory py-10 lg:py-14"><div class="site-container grid items-start gap-8 lg:grid-cols-[1fr_390px]"><div>
-        <p v-if="errors.checkout" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm leading-6 text-red-700" role="alert">{{ errors.checkout }}</p>
-        <div v-if="step === 1" class="form-section" data-hero><div class="mb-7"><h2 class="font-display text-3xl text-emerald-dark">Who is sending this love?</h2><p class="mt-2 text-sm text-charcoal/50">We’ll send order updates and the receipt to these details.</p></div><div class="mb-7 grid grid-cols-2 rounded-xl bg-cream p-1"><button class="rounded-lg px-4 py-3 text-sm font-bold transition" :class="buyerMode === 'local' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('local')">🇪🇹 Buying in Ethiopia</button><button class="rounded-lg px-4 py-3 text-sm font-bold transition" :class="buyerMode === 'diaspora' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('diaspora')">🌍 Buying from abroad</button></div><div class="grid gap-5 sm:grid-cols-2"><div class="sm:col-span-2"><label class="field-label" for="buyer-name">Full name *</label><input id="buyer-name" v-model="form.buyerName" class="field" autocomplete="name" placeholder="Your full name" /><p v-if="errors.buyerName" class="field-error">{{ errors.buyerName }}</p></div><div><label class="field-label" for="buyer-email">Email address *</label><input id="buyer-email" v-model="form.buyerEmail" type="email" class="field" autocomplete="email" placeholder="you@example.com" /><p v-if="errors.buyerEmail" class="field-error">{{ errors.buyerEmail }}</p></div><div><label class="field-label" for="buyer-phone">Phone / WhatsApp *</label><input id="buyer-phone" v-model="form.buyerPhone" type="tel" class="field" autocomplete="tel" :placeholder="buyerMode === 'local' ? '+251 9…' : '+1 …'" /><p v-if="errors.buyerPhone" class="field-error">{{ errors.buyerPhone }}</p></div><div><label class="field-label" for="buyer-country">Country *</label><select id="buyer-country" v-model="form.buyerCountry" class="field" :disabled="buyerMode === 'local'"><option>Ethiopia</option><option>United States</option><option>Canada</option><option>United Kingdom</option><option>Germany</option><option>United Arab Emirates</option><option>Australia</option><option>Other</option></select></div><div><label class="field-label" for="buyer-city">City</label><input id="buyer-city" v-model="form.buyerCity" class="field" autocomplete="address-level2" /></div></div><div v-if="buyerMode === 'diaspora'" class="mt-6 rounded-xl border border-gold/30 bg-gold/10 p-4 text-xs leading-6 text-charcoal/65"><strong class="text-emerald-dark">Paying from abroad?</strong> Your order is switched to USD automatically. Chapa will securely process your international card payment; your recipient still receives everything in Ethiopia.</div><button class="btn-forest mt-8 w-full sm:w-auto" @click="nextStep">Continue to Recipient →</button></div>
-        <div v-else-if="step === 2" class="form-section" data-hero><div class="mb-7"><h2 class="font-display text-3xl text-emerald-dark">Where should the magic happen?</h2><p class="mt-2 text-sm text-charcoal/50">Recipient and delivery details for this surprise.</p></div><div class="grid gap-5 sm:grid-cols-2"><div><label class="field-label" for="recipient-name">Recipient’s full name *</label><input id="recipient-name" v-model="form.recipientName" class="field" placeholder="Their full name" /><p v-if="errors.recipientName" class="field-error">{{ errors.recipientName }}</p></div><div><label class="field-label" for="recipient-phone">Recipient’s phone *</label><input id="recipient-phone" v-model="form.recipientPhone" type="tel" class="field" placeholder="+251 9…" /><p v-if="errors.recipientPhone" class="field-error">{{ errors.recipientPhone }}</p></div><div><label class="field-label" for="recipient-email">Recipient’s email <span class="font-normal text-charcoal/40">(optional)</span></label><input id="recipient-email" v-model="form.recipientEmail" type="email" class="field" /></div><div><label class="field-label" for="alternate-phone">Alternate phone <span class="font-normal text-charcoal/40">(optional)</span></label><input id="alternate-phone" v-model="form.alternatePhone" type="tel" class="field" /></div></div><label class="mt-4 flex items-center gap-3 text-xs text-charcoal/55"><input v-model="saveRecipient" type="checkbox" class="h-4 w-4 accent-[#0d3b2e]" /> Save recipient for my next order</label><div class="my-7 h-px bg-charcoal/10" /><div class="grid gap-5 sm:grid-cols-2"><div><label class="field-label" for="delivery-city">Delivery city *</label><select id="delivery-city" v-model="form.deliveryCity" class="field"><option>Addis Ababa</option><option>Adama</option><option>Hawassa</option><option>Bahir Dar</option><option>Dire Dawa</option><option>Mekelle</option><option>Jimma</option><option>Gondar</option></select></div><div><label class="field-label" for="sub-city">Sub-city / area</label><input id="sub-city" v-model="form.subCity" class="field" placeholder="e.g. Bole" /></div><div class="sm:col-span-2"><label class="field-label" for="address">Delivery address *</label><input id="address" v-model="form.address" class="field" placeholder="Street, building, house number…" /><p v-if="errors.address" class="field-error">{{ errors.address }}</p></div><div class="sm:col-span-2"><label class="field-label" for="landmark">Nearby landmark</label><input id="landmark" v-model="form.landmark" class="field" placeholder="A nearby place that helps our driver find them" /></div><div><label class="field-label" for="delivery-date">Delivery date *</label><input id="delivery-date" v-model="form.deliveryDate" type="date" :min="minDate" class="field" /><p v-if="errors.deliveryDate" class="field-error">{{ errors.deliveryDate }}</p></div><div><label class="field-label" for="time-window">Preferred time window</label><select id="time-window" v-model="form.deliveryTimeWindow" class="field"><option>08:00 - 10:00</option><option>10:00 - 12:00</option><option>12:00 - 14:00</option><option>14:00 - 16:00</option><option>16:00 - 18:00</option></select></div><div><label class="field-label" for="occasion">Occasion</label><select id="occasion" v-model="form.occasion" class="field"><option>Birthday</option><option>Anniversary</option><option>Wedding</option><option>Graduation</option><option>New Baby</option><option>Holiday</option><option>Just Because</option><option>Get Well Soon</option></select></div><div><label class="field-label" for="anonymous">Sender preference</label><select id="anonymous" v-model="form.isAnonymous" class="field"><option :value="false">Include my name</option><option :value="true">Send anonymously</option></select></div><div class="sm:col-span-2"><label class="field-label" for="gift-message">Personal gift message</label><textarea id="gift-message" v-model="form.giftMessage" class="field min-h-28" maxlength="500" placeholder="Write the words they’ll keep forever…" /><p class="mt-1 text-right text-[10px] text-charcoal/35">{{ form.giftMessage.length }}/500</p></div><div class="sm:col-span-2"><label class="field-label" for="instructions">Delivery instructions <span class="font-normal text-charcoal/40">(optional)</span></label><textarea id="instructions" v-model="form.deliveryInstructions" class="field min-h-20" placeholder="Call on arrival, surprise them at work, coordinate with family…" /></div></div><div class="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button class="btn-outline" @click="step = 1">← Back</button><button class="btn-forest" @click="nextStep">Review Your Order →</button></div></div>
-        <div v-else class="form-section" data-hero><div class="mb-7"><h2 class="font-display text-3xl text-emerald-dark">One last look</h2><p class="mt-2 text-sm text-charcoal/50">Review the details before continuing to secure payment.</p></div><div class="grid gap-5 sm:grid-cols-2"><div class="rounded-xl bg-cream/60 p-5"><div class="mb-3 flex justify-between"><h3 class="font-bold text-emerald-dark">Buyer</h3><button class="text-xs text-gold-dark underline" @click="step = 1">Edit</button></div><p class="text-sm">{{ form.buyerName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.buyerEmail }}<br />{{ form.buyerPhone }}<br />{{ form.buyerCity }}, {{ form.buyerCountry }}</p></div><div class="rounded-xl bg-cream/60 p-5"><div class="mb-3 flex justify-between"><h3 class="font-bold text-emerald-dark">Recipient</h3><button class="text-xs text-gold-dark underline" @click="step = 2">Edit</button></div><p class="text-sm">{{ form.recipientName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.recipientPhone }}<br />{{ form.address }}, {{ form.subCity }}<br />{{ form.deliveryCity }}</p></div></div><div class="mt-5 rounded-xl border border-charcoal/10 p-5"><div class="flex justify-between"><h3 class="font-bold text-emerald-dark">Delivery & message</h3><button class="text-xs text-gold-dark underline" @click="step = 2">Edit</button></div><p class="mt-3 text-sm">{{ form.deliveryDate }} · {{ form.deliveryTimeWindow }}</p><p v-if="form.giftMessage" class="mt-3 border-l-2 border-gold pl-4 font-display text-lg italic text-charcoal/65">“{{ form.giftMessage }}”</p></div><div class="mt-6 rounded-xl border border-gold/30 bg-gold/5 p-5"><div class="flex items-center gap-4"><span class="flex h-12 w-12 items-center justify-center rounded-full bg-emerald text-xl text-gold">C</span><div><h3 class="font-bold text-emerald-dark">Pay securely with Chapa</h3><p class="mt-1 text-xs leading-5 text-charcoal/50">Card, mobile money, or bank transfer. Payment is processed on Chapa’s secure checkout.</p></div></div><div class="mt-4 flex items-center gap-2 text-xs font-semibold text-charcoal/55"><span class="text-emerald">✓</span> ETB & USD supported <span class="mx-2">·</span><span class="text-emerald">✓</span> Encrypted payment</div></div><label class="mt-6 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>I confirm the recipient and delivery details are correct, and I agree to Kima’s <AppLink href="/terms" class="text-gold-dark underline">terms</AppLink> and <AppLink href="/privacy" class="text-gold-dark underline">privacy policy</AppLink>.</span></label><p v-if="errors.agree" class="field-error">{{ errors.agree }}</p><p v-if="!hasShippableItems" class="field-error mt-4">Your bag is empty. Add a gift or choose a surprise package first.</p><div class="mt-7 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button class="btn-outline" @click="step = 2">← Back</button><button class="btn-gold" :disabled="submitting || quoting || !hasShippableItems || (!previewMode && !quoteCurrent)" @click="submitOrder">{{ submitting ? 'Preparing secure checkout…' : `Continue to Payment · ${formatMoney(total, state.currency)}` }} →</button></div></div>
-    </div><aside class="rounded-2xl border border-charcoal/10 bg-white p-6 shadow-sm lg:sticky lg:top-28"><div class="flex items-center justify-between"><h2 class="font-display text-2xl text-emerald-dark">Order Summary</h2><button class="text-xs font-bold text-gold-dark" @click="toggleCheckoutCurrency">Pay in {{ state.currency === 'ETB' ? 'USD' : 'ETB' }}</button></div><div class="mt-5 max-h-72 space-y-4 overflow-y-auto"><div v-for="(item, index) in state.items" :key="item.key" class="flex gap-3"><div class="relative shrink-0"><img :src="item.product.image" :alt="item.product.name" class="h-16 w-16 rounded-lg object-cover" /><span class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald text-[10px] text-white">{{ item.quantity }}</span></div><div class="min-w-0 flex-1"><p class="text-sm font-bold leading-tight text-emerald-dark">{{ item.product.name }}</p><p class="mt-1 text-[10px] text-charcoal/40">{{ item.product.category }}</p></div><span class="text-xs font-semibold">{{ formatMoney(itemTotal(index, unitPrice(item) * item.quantity), state.currency) }}</span></div><div v-if="!state.items.length" class="rounded-lg bg-cream/60 p-4 text-center text-xs text-charcoal/50">Your surprise experience is summarized below.</div></div><div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[11px]" :class="quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span>{{ quoting ? 'Updating exact server total…' : quoteCurrent ? '✓ Server-verified total' : previewMode ? 'Preview estimate' : 'Estimated until server quote arrives' }}</span><span>{{ state.currency }}</span></div><p v-if="quoteError" class="field-error mt-3" role="alert">{{ quoteError }}</p><div class="mt-5 space-y-3 border-t border-charcoal/10 pt-5 text-xs"><div class="flex justify-between text-charcoal/55"><span>Gifts subtotal ({{ itemCount }})</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ selectedPackage.name }}</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedArtist" class="flex justify-between gap-3 text-charcoal/55"><span>{{ selectedArtist.name }} fee</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div v-if="selectedAddons.length" class="flex justify-between gap-3 text-charcoal/55"><span>Add-ons ({{ selectedAddons.length }})</span><span>{{ formatMoney(addonsFee, state.currency) }}</span></div><div class="flex justify-between text-charcoal/55"><span>Delivery</span><span>{{ formatMoney(deliveryFee, state.currency) }}</span></div></div><div class="mt-5 flex items-end justify-between border-t border-charcoal/10 pt-5"><div><span class="font-bold text-emerald-dark">Total</span><p class="mt-1 text-[10px] text-charcoal/40">Including all selected services</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div><div class="mt-5 flex items-center justify-center gap-2 rounded-lg bg-cream/60 py-3 text-[10px] font-semibold text-charcoal/50"><span class="text-emerald">◇</span> SSL secured · Chapa encrypted checkout</div></aside></div></section>
-</StoreLayout></template>
+<template>
+    <StoreLayout>
+        <section class="border-b border-charcoal/10 bg-white">
+            <div class="site-container flex flex-col justify-between gap-5 py-6 sm:flex-row sm:items-center">
+                <div><p class="eyebrow">Almost there</p><h1 class="mt-2 font-display text-4xl text-emerald-dark">Secure Checkout</h1></div>
+                <div class="flex items-center gap-2 text-[11px] font-semibold">
+                    <template v-for="(label, index) in ['Buyer', 'Recipient', 'Review']" :key="label">
+                        <span class="flex items-center gap-2" :class="step >= index + 1 ? 'text-emerald-dark' : 'text-charcoal/35'"><span class="flex h-7 w-7 items-center justify-center rounded-full" :class="step >= index + 1 ? 'bg-emerald text-ivory' : 'bg-charcoal/10'">{{ step > index + 1 ? '✓' : index + 1 }}</span>{{ label }}</span><span v-if="index < 2" class="h-px w-5 bg-charcoal/15 sm:w-8" />
+                    </template>
+                </div>
+            </div>
+        </section>
+
+        <section class="bg-ivory py-7 lg:py-10">
+            <div class="site-container grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+                <div class="checkout-form min-w-0">
+                    <p v-if="errors.checkout" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700" role="alert">{{ errors.checkout }}</p>
+                    <p v-if="previewMode" class="mb-5 rounded-xl border border-gold/35 bg-gold/10 px-4 py-3 text-xs leading-6 text-charcoal/65"><strong class="text-emerald-dark">Static preview only:</strong> checkout and tracking use simulated browser data. Nothing is sent to Laravel or Chapa, and no real charge or purchase occurs.</p>
+
+                    <div v-if="step === 1" class="form-section p-5 sm:p-6" data-hero>
+                        <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">Who is sending this love?</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">We’ll send order updates and the receipt to these details.</p></div>
+                        <div class="mb-5 grid grid-cols-2 rounded-xl bg-cream p-1">
+                            <button type="button" class="rounded-lg px-3 py-2.5 text-xs font-bold transition" :class="buyerMode === 'local' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('local')">🇪🇹 Buying in Ethiopia</button>
+                            <button type="button" class="rounded-lg px-3 py-2.5 text-xs font-bold transition" :class="buyerMode === 'diaspora' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('diaspora')">🌍 Buying from abroad</button>
+                        </div>
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <FormField label="Full name" for="buyer-name" required :error="errors.buyerName" class="sm:col-span-2"><input id="buyer-name" v-model="form.buyerName" class="field" autocomplete="name" placeholder="Your full name" /></FormField>
+                            <FormField label="Email address" for="buyer-email" required :error="errors.buyerEmail"><input id="buyer-email" v-model="form.buyerEmail" type="email" class="field" autocomplete="email" placeholder="you@example.com" /></FormField>
+                            <FormField label="Phone / WhatsApp" for="buyer-phone" required :error="errors.buyerPhone"><PhoneField id="buyer-phone" v-model="form.buyerPhone" :default-country="buyerPhoneCountry" :required="true" autocomplete="tel" aria-label="Buyer phone or WhatsApp" @validity="phoneValidity.buyer = $event" /></FormField>
+                            <FormField label="Country" for="buyer-country" required :error="errors.buyerCountry"><AppSelect id="buyer-country" v-model="form.buyerCountry" :options="countryOptions" :disabled="buyerMode === 'local'" placeholder="Select country" /></FormField>
+                            <FormField label="City" for="buyer-city" optional><input id="buyer-city" v-model="form.buyerCity" class="field" autocomplete="address-level2" /></FormField>
+                        </div>
+                        <div v-if="buyerMode === 'diaspora'" class="mt-5 rounded-xl border border-gold/30 bg-gold/10 p-3 text-[11px] leading-5 text-charcoal/65"><strong class="text-emerald-dark">Paying from abroad?</strong> Your order switches to USD automatically. Your recipient still receives everything in Ethiopia.</div>
+                        <button type="button" class="btn-forest mt-6 w-full sm:w-auto" @click="nextStep">Continue to Recipient →</button>
+                    </div>
+
+                    <div v-else-if="step === 2" class="form-section p-5 sm:p-6" data-hero>
+                        <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">Where should the magic happen?</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">Recipient and delivery details for this surprise.</p></div>
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <FormField label="Recipient’s full name" for="recipient-name" required :error="errors.recipientName"><input id="recipient-name" v-model="form.recipientName" class="field" autocomplete="off" placeholder="Their full name" /></FormField>
+                            <FormField label="Recipient’s phone" for="recipient-phone" required :error="errors.recipientPhone"><PhoneField id="recipient-phone" v-model="form.recipientPhone" default-country="ET" :required="true" aria-label="Recipient phone" @validity="phoneValidity.recipient = $event" /></FormField>
+                            <FormField label="Recipient’s email" for="recipient-email" optional><input id="recipient-email" v-model="form.recipientEmail" type="email" class="field" autocomplete="off" /></FormField>
+                            <FormField label="Alternate phone" for="alternate-phone" optional :error="errors.alternatePhone"><PhoneField id="alternate-phone" v-model="form.alternatePhone" default-country="ET" aria-label="Alternate recipient phone" @validity="phoneValidity.alternate = $event" /></FormField>
+                        </div>
+                        <label class="mt-3 flex items-center gap-2 text-[11px] text-charcoal/55"><input v-model="saveRecipient" type="checkbox" class="h-4 w-4 accent-[#0d3b2e]" /> Save recipient for my next order</label>
+
+                        <div class="my-5 h-px bg-charcoal/10" />
+                        <h3 class="mb-4 text-xs font-bold uppercase tracking-[.16em] text-gold-dark">Delivery & personal touch</h3>
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <FormField label="Delivery city" for="delivery-city" required :error="errors.deliveryCity"><AppSelect id="delivery-city" v-model="form.deliveryCity" :options="cityOptions" /></FormField>
+                            <FormField label="Sub-city / area" for="sub-city" optional><input id="sub-city" v-model="form.subCity" class="field" placeholder="e.g. Bole" /></FormField>
+                            <FormField label="Delivery address" for="address" required :error="errors.address" class="sm:col-span-2"><input id="address" v-model="form.address" class="field" autocomplete="street-address" placeholder="Street, building, house number…" /></FormField>
+                            <FormField label="Nearby landmark" for="landmark" optional class="sm:col-span-2"><input id="landmark" v-model="form.landmark" class="field" placeholder="A nearby place that helps our driver find them" /></FormField>
+                            <FormField label="Delivery date" for="delivery-date" required :error="errors.deliveryDate"><AppDatePicker id="delivery-date" v-model="form.deliveryDate" :min-date="minDate" :disabled-dates="selectedArtist?.unavailableDates ?? []" /></FormField>
+                            <FormField label="Preferred time window" for="time-window"><AppSelect id="time-window" v-model="form.deliveryTimeWindow" :options="timeOptions" :searchable="false" /></FormField>
+                            <FormField label="Occasion" for="occasion"><AppSelect id="occasion" v-model="form.occasion" :options="occasionOptions" /></FormField>
+                            <FormField label="Sender preference" for="anonymous"><AppSelect id="anonymous" v-model="form.isAnonymous" :options="senderOptions" :searchable="false" /></FormField>
+                            <FormField label="Personal gift message" for="gift-message" optional :hint="`${form.giftMessage.length}/500 characters`" class="sm:col-span-2"><textarea id="gift-message" v-model="form.giftMessage" class="field min-h-20" maxlength="500" placeholder="Write the words they’ll keep forever…" /></FormField>
+                            <FormField label="Delivery instructions" for="instructions" optional class="sm:col-span-2"><textarea id="instructions" v-model="form.deliveryInstructions" class="field min-h-16" placeholder="Call on arrival, surprise them at work, coordinate with family…" /></FormField>
+                        </div>
+                        <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 1">← Back</button><button type="button" class="btn-forest" @click="nextStep">Review Your Order →</button></div>
+                    </div>
+
+                    <div v-else class="form-section p-5 sm:p-6" data-hero>
+                        <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">One last look</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">Review the details before continuing to payment.</p></div>
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <div class="rounded-xl bg-cream/60 p-4"><div class="mb-2 flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">Buyer</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 1">Edit</button></div><p class="text-sm">{{ form.buyerName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.buyerEmail }}<br />{{ form.buyerPhone }}<br />{{ form.buyerCity }}, {{ form.buyerCountry }}</p></div>
+                            <div class="rounded-xl bg-cream/60 p-4"><div class="mb-2 flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">Recipient</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 2">Edit</button></div><p class="text-sm">{{ form.recipientName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.recipientPhone }}<br />{{ form.address }}, {{ form.subCity }}<br />{{ form.deliveryCity }}</p></div>
+                        </div>
+                        <div class="mt-4 rounded-xl border border-charcoal/10 p-4"><div class="flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">Delivery & message</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 2">Edit</button></div><p class="mt-2 text-sm">{{ form.deliveryDate }} · {{ form.deliveryTimeWindow }}</p><p v-if="form.giftMessage" class="mt-3 border-l-2 border-gold pl-4 font-display text-lg italic text-charcoal/65">“{{ form.giftMessage }}”</p></div>
+
+                        <div v-if="demoPayment" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4"><h3 class="text-sm font-bold text-emerald-dark">{{ paymentNoticeTitle }}</h3><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ paymentNoticeBody }}</p></div>
+                        <div v-else class="mt-5 rounded-xl border border-gold/30 bg-gold/5 p-4"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald text-lg text-gold">◇</span><div><h3 class="text-sm font-bold text-emerald-dark">Pay securely with Chapa</h3><p class="mt-1 text-[11px] leading-5 text-charcoal/50">Card, mobile money, or bank transfer on Chapa’s secure checkout.</p></div></div><div class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-charcoal/55"><span class="text-emerald">✓</span> ETB & USD supported <span class="mx-1">·</span><span class="text-emerald">✓</span> Server-verified payment</div></div>
+                        <label class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>I confirm the recipient and delivery details are correct, and I agree to Kima’s <LegalLink document="terms" class="font-semibold text-gold-dark underline">terms</LegalLink> and <LegalLink document="privacy" class="font-semibold text-gold-dark underline">privacy policy</LegalLink>. They open here without clearing this form.</span></label>
+                        <p v-if="errors.agree" class="field-error">{{ errors.agree }}</p><p v-if="!hasShippableItems" class="field-error mt-4">Your bag is empty. Add a gift or choose a surprise package first.</p>
+                        <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2">← Back</button><button type="button" class="btn-gold" :disabled="submitting || quoting || !hasShippableItems || (!previewMode && !quoteCurrent)" @click="submitOrder">{{ submitting ? 'Preparing checkout…' : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }} →</button></div>
+                    </div>
+                </div>
+
+                <aside class="rounded-2xl border border-charcoal/10 bg-white p-5 shadow-sm lg:sticky lg:top-28">
+                    <div class="flex items-center justify-between gap-3"><h2 class="font-display text-2xl text-emerald-dark">Your Selection</h2><button type="button" class="text-[11px] font-bold text-gold-dark" @click="toggleCheckoutCurrency">Pay in {{ state.currency === 'ETB' ? 'USD' : 'ETB' }}</button></div>
+                    <div class="mt-4 max-h-[30rem] space-y-4 overflow-y-auto pr-1">
+                        <section v-if="state.items.length" aria-labelledby="checkout-gifts-heading">
+                            <h3 id="checkout-gifts-heading" class="mb-2 text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Gifts & options</h3>
+                            <div class="space-y-3"><div v-for="(item, index) in state.items" :key="item.key" class="flex gap-3 rounded-xl bg-cream/45 p-3"><div class="relative shrink-0"><img :src="item.product.image" :alt="item.product.name" class="h-16 w-16 rounded-lg object-cover" /><span class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald text-[10px] text-white">{{ item.quantity }}</span></div><div class="min-w-0 flex-1"><p class="text-xs font-bold leading-tight text-emerald-dark">{{ item.product.name }}</p><p class="mt-1 text-[10px] text-charcoal/40">{{ item.product.category }}</p><ul v-if="itemOptions(item).length" class="mt-1.5 space-y-0.5 text-[10px] leading-4 text-gold-dark"><li v-for="option in itemOptions(item)" :key="option">✓ {{ option }}</li></ul></div><span class="text-[11px] font-semibold">{{ formatMoney(itemTotal(index, unitPrice(item) * item.quantity), state.currency) }}</span></div></div>
+                        </section>
+
+                        <section v-if="selectedPackage" class="rounded-xl border border-gold/25 bg-gold/5 p-3" aria-labelledby="checkout-package-heading">
+                            <div class="flex items-start justify-between gap-3"><div><p id="checkout-package-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3></div><span class="text-[11px] font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span></div>
+                            <p class="mt-1 text-[10px] leading-4 text-charcoal/50">{{ selectedPackage.tagline }}</p>
+                            <ul v-if="selectedPackage.includedServices.length" class="mt-2 grid gap-1 text-[10px] leading-4 text-charcoal/55"><li v-for="service in selectedPackage.includedServices" :key="service">✓ {{ service }}</li></ul>
+                        </section>
+
+                        <section v-if="selectedAddons.length" aria-labelledby="checkout-addons-heading">
+                            <h3 id="checkout-addons-heading" class="mb-2 text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Selected add-ons ({{ selectedAddons.length }})</h3>
+                            <div class="space-y-2"><div v-for="addon in selectedAddons" :key="addon.id" class="flex items-start justify-between gap-3 rounded-lg border border-charcoal/10 px-3 py-2"><div><p class="text-xs font-bold text-emerald-dark">✓ {{ addon.name }}</p><p class="mt-0.5 text-[10px] leading-4 text-charcoal/45">{{ addon.description }}</p></div><span class="shrink-0 text-[11px] font-bold text-gold-dark">+ {{ formatMoney(addonPrice(addon.id, state.currency === 'USD' ? addon.priceUsd : addon.priceEtb), state.currency) }}</span></div></div>
+                        </section>
+
+                        <section v-if="selectedArtist" class="flex items-center gap-3 rounded-xl bg-cream/55 p-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Your artist</p><p class="text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p><p class="mt-0.5 text-[10px] text-charcoal/50">{{ state.config.artistService }}</p></div><span class="text-[11px] font-semibold">{{ formatMoney(artistFee, state.currency) }}</span></section>
+                        <p v-if="!state.items.length && !selectedPackage" class="rounded-lg bg-cream/60 p-4 text-center text-xs text-charcoal/50">Your selected gifts, packages, and add-ons will appear here.</p>
+                    </div>
+
+                    <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span>{{ quoting ? 'Updating exact server total…' : quoteCurrent ? '✓ Server-verified total' : previewMode ? 'Preview estimate' : 'Estimated until server quote arrives' }}</span><span>{{ state.currency }}</span></div>
+                    <p v-if="quoteError" class="field-error mt-3" role="alert">{{ quoteError }}</p>
+                    <div class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>Gifts subtotal ({{ itemCount }})</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>Package total</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedArtist" class="flex justify-between gap-3 text-charcoal/55"><span>Artist total</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div v-if="selectedAddons.length" class="flex justify-between gap-3 text-charcoal/55"><span>Add-ons total ({{ selectedAddons.length }})</span><span>{{ formatMoney(addonsFee, state.currency) }}</span></div><div class="flex justify-between text-charcoal/55"><span>Delivery</span><span>{{ formatMoney(deliveryFee, state.currency) }}</span></div></div>
+                    <div class="mt-4 flex items-end justify-between border-t border-charcoal/10 pt-4"><div><span class="text-sm font-bold text-emerald-dark">Total</span><p class="mt-1 text-[10px] text-charcoal/40">Including every selected service</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div>
+                    <div class="mt-4 flex items-center justify-center gap-2 rounded-lg bg-cream/60 py-2.5 text-[10px] font-semibold text-charcoal/50"><span class="text-emerald">◇</span>{{ demoPayment ? 'Local simulator · never a real charge' : 'SSL secured · Chapa encrypted checkout' }}</div>
+                </aside>
+            </div>
+        </section>
+    </StoreLayout>
+</template>

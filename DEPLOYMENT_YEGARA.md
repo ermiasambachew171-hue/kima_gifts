@@ -73,8 +73,11 @@ Create `.env` in the project root on the server from `.env.production.example`. 
 | `SESSION_*` | `SESSION_DRIVER=database` and `SESSION_SECURE_COOKIE=true` behind HTTPS |
 | `CACHE_STORE` / `QUEUE_CONNECTION` | `file` / `sync` |
 | `MAIL_*` | Verified Yegara/mail-provider SMTP credentials and sender |
+| `MAIL_TO_ADDRESS` | Monitored Kima Care inbox for validated Contact-form messages |
 | `ADMIN_*` | Unique admin email and a unique password of at least 16 characters |
 | `CHAPA_*` | Keys and mode from the same Chapa test or live environment |
+| `CHAPA_DEMO_ENABLED` | Always `false` in production; the simulator also refuses production, non-local, live-mode, and credentialed runtimes |
+| `ARENA_PREVIEW` | `false`; never enable the embedded-preview session cookies on the public production site |
 
 Set these exact Chapa URLs, replacing the origin with the canonical `APP_URL`:
 
@@ -86,7 +89,9 @@ CHAPA_WEBHOOK_URL=https://www.your-domain.example/webhooks/chapa
 
 In the Chapa dashboard, register `https://www.your-domain.example/webhooks/chapa` and generate a random secret hash. Put that same hash in `CHAPA_WEBHOOK_SECRET`; it is separate from the Chapa API secret key. The endpoint verifies `chapa-signature` and/or `x-chapa-signature`, then independently re-queries Chapa before changing an order.
 
-Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes.
+Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes. Keep `CHAPA_DEMO_ENABLED=false`: setting it to `true` does not override the simulator's production and credential gates. The local simulator requires `APP_ENV=local`, test mode, blank public/secret keys, and an explicit `CHAPA_DEMO_ENABLED=true`; it must never be used as a production payment fallback.
+
+Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
 
 After every `.env` change, clear and rebuild caches from the project root:
 
@@ -135,14 +140,22 @@ Complete these checks on staging first:
 - [ ] Homepage, catalog, product options, packages, artist profiles, moments, login/register, and dashboard load over HTTPS with no mixed-content errors.
 - [ ] All four roles have only their intended Filament/Shield access; financial reports require `view_financial_reports`.
 - [ ] Cart and currency survive reload; checkout totals are recalculated from server database prices.
+- [ ] Individual gifts can be combined with package add-ons; required options, quantities, removal, aggregate stock, line prices, and checkout totals match the server quote.
+- [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
+- [ ] Privacy and Terms open from checkout/registration without clearing entered data, and modal copy matches the standalone legal pages.
+- [ ] Reduced-motion mode disables golden drift/pointer transforms and mobile-navigation motion; the bottom navigation remains usable at narrow widths.
 - [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored.
 - [ ] A Chapa **test** payment redirects to Chapa, returns successfully, and is independently verified for reference, amount, currency, and mode.
+- [ ] A fast/pending Chapa return never fulfills the order; authorized tracking retries eventually verify it, while an unauthorized return receives no order session or private redirect.
 - [ ] Repeating checkout or delivering the same webhook does not create another order/payment attempt, decrement stock twice, or duplicate fulfillment history.
+- [ ] Demo routes return 404 in production and whenever Chapa credentials are present; demo success makes no Chapa HTTP request and is always labeled as no-charge simulation. Demo and Chapa checkout keys cannot be switched.
 - [ ] Cancelling an order restores committed stock exactly once; completed/cancelled orders cannot be transitioned again, and cancellation alone never marks a payment refunded.
 - [ ] Browser callback fields alone cannot mark an order paid; invalid webhook signatures are rejected before verification.
 - [ ] Tracking rejects wrong credentials, accepts the matching buyer email or phone, and JSON tracking omits exact addresses and internal costs.
 - [ ] Delivery proofs use expiring signed URLs; unsigned/tampered media requests fail, and public showcase copies require explicit recorded consent.
 - [ ] Feedback is accepted only for an authorized completed order.
+- [ ] Finance auditors cannot invoke operational quick actions; manual confirmation requires reference, note, and explicit confirmation; delivery/artist changes write audits and artist conflicts are rejected.
+- [ ] Contact validation, throttling, recipient delivery, and customer reply-to work through the configured SMTP sender; static preview never claims delivery.
 - [ ] Order confirmation mail arrives through the configured SMTP sender.
 - [ ] `/.env`, Composer metadata, storage files, and the project CLI bootstrap are not publicly downloadable.
 
@@ -167,4 +180,5 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Admin CSS/JS return 404:** run `php artisan filament:assets` after Composer install/update and include the generated `public/css/filament`, `public/js/filament`, and `public/fonts/filament` files in the release.
 - **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
 - **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
-- **Mail fails:** check SMTP credentials and synchronous-queue error logs before retrying customer actions.
+- **Mail fails:** check SMTP credentials, `MAIL_FROM_ADDRESS`, `MAIL_TO_ADDRESS`, and synchronous-queue error logs before retrying customer actions or Contact submissions.
+- **Demo checkout is unavailable:** confirm local/non-production environment, explicit demo flag, test mode, and blank Chapa keys. Do not bypass the gate on a deployed site.

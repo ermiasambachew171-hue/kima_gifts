@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ArtistBookingStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Filament\Pages\Reports;
+use App\Filament\Resources\OrderResource\Pages\EditOrder;
 use App\Filament\Resources\OrderResource\Pages\ListOrders;
 use App\Filament\Resources\OrderResource\Pages\ViewOrder;
+use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
@@ -118,6 +121,151 @@ class AdminLivewireTest extends TestCase
             ->assertActionHidden('uploadDeliveryProof');
 
         $this->assertSame(OrderStatus::PaymentConfirmed, $order->fresh()->status);
+    }
+
+    public function test_finance_auditor_cannot_see_or_call_operational_order_actions(): void
+    {
+        $auditor = User::factory()->create(['is_active' => true]);
+        $auditor->assignRole('finance_auditor');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $order->update(['status' => OrderStatus::OrderReceived, 'payment_status' => PaymentStatus::Pending]);
+
+        $this->actingAs($auditor);
+        Livewire::test(ListOrders::class)
+            ->assertTableActionHidden('confirmManualPayment', $order)
+            ->assertTableActionHidden('assignDelivery', $order)
+            ->assertTableActionHidden('updateArtistBooking', $order);
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->assertActionHidden('confirmManualPayment')
+            ->assertActionHidden('assignDelivery')
+            ->assertActionHidden('updateArtistBooking');
+
+        $this->assertFalse($auditor->can('update_order'));
+        $this->assertFalse($auditor->can('advance_order_stage'));
+        $this->assertFalse($auditor->can('manage_artist_bookings'));
+
+        try {
+            app(\App\Services\ManualPaymentConfirmation::class)->confirm(
+                $order, $auditor, 'OFFLINE-REF', 'Finance verification', true,
+            );
+            $this->fail('A finance auditor confirmed a manual payment.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
+    public function test_manual_confirmation_requires_explicit_confirmation_audit_and_persists_reference(): void
+    {
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order, $product] = $this->createPaidOrderWithCommittedStock();
+        $order->update([
+            'status' => OrderStatus::OrderReceived,
+            'payment_status' => PaymentStatus::Pending,
+            'payment_gateway' => 'chapa',
+            'payment_reference' => null,
+            'paid_at' => null,
+            'inventory_committed_at' => null,
+        ]);
+        $stock = $product->fresh()->stock_quantity;
+        $this->actingAs($manager);
+
+        Livewire::test(ListOrders::class)
+            ->assertTableActionVisible('confirmManualPayment', $order)
+            ->callTableAction('confirmManualPayment', $order, [
+                'payment_reference' => 'TELLER-123',
+                'confirmed' => false,
+                'internal_note' => 'Finance verified at branch.',
+            ])->assertHasActionErrors(['confirmed']);
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+
+        Livewire::test(ListOrders::class)
+            ->callTableAction('confirmManualPayment', $order, [
+                'payment_reference' => 'TELLER-123',
+                'confirmed' => true,
+                'internal_note' => 'Finance verified at branch.',
+            ])->assertHasNoActionErrors();
+
+        $paid = $order->fresh();
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame('TELLER-123', $paid->payment_reference);
+        $this->assertSame('manual', $paid->payment_gateway);
+        $this->assertNotNull($paid->paid_at);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $paid->status);
+        $this->assertSame($stock - 2, $product->fresh()->stock_quantity);
+        $history = $paid->histories()->latest('id')->first();
+        $this->assertSame($manager->id, $history->changed_by);
+        $this->assertStringContainsString('TELLER-123', $history->internal_note);
+        $this->assertStringContainsString('Finance verified at branch.', $history->internal_note);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(\App\Services\ManualPaymentConfirmation::class)->confirm($paid, $manager, 'TELLER-123', 'Replay', true);
+    }
+
+    public function test_delivery_assignment_is_rbac_checked_and_audited(): void
+    {
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        Livewire::test(ListOrders::class)
+            ->assertTableActionVisible('assignDelivery', $order)
+            ->callTableAction('assignDelivery', $order, [
+                'delivery_person_name' => 'Bole Driver',
+                'delivery_person_phone' => '+251911222333',
+                'internal_note' => 'Assigned to Bole route.',
+            ])->assertHasNoActionErrors();
+
+        $assigned = $order->fresh();
+        $this->assertSame('Bole Driver', $assigned->delivery_person_name);
+        $this->assertSame('+251911222333', $assigned->delivery_person_phone);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $assigned->status);
+        $history = $assigned->histories()->latest('id')->first();
+        $this->assertSame($manager->id, $history->changed_by);
+        $this->assertNull($history->public_note);
+        $this->assertStringContainsString('Bole Driver', $history->internal_note);
+        $this->assertStringContainsString('Assigned to Bole route.', $history->internal_note);
+    }
+
+    public function test_artist_confirmation_rejects_same_date_booking_conflicts(): void
+    {
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        $artist = Artist::create([
+            'name' => 'Teddy Afa',
+            'slug' => 'teddy-afa',
+            'role_type' => 'musician',
+            'bio' => 'A local artist.',
+            'available_services' => ['Saxophone performance'],
+            'participation_fee_etb' => 1000,
+            'participation_fee_usd' => 20,
+            'is_available' => true,
+        ]);
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $deliveryDate = now()->addDays(3)->toDateString();
+        $order->update([
+            'delivery_date' => $deliveryDate,
+            'artist_id' => $artist->id,
+            'artist_booking_status' => ArtistBookingStatus::Pending,
+        ]);
+        $conflict = $order->replicate();
+        $conflict->order_number = 'KG-LIVEWIRE-CONFLICT';
+        $conflict->artist_booking_status = ArtistBookingStatus::Confirmed;
+        $conflict->save();
+        $this->actingAs($manager);
+
+        $component = Livewire::test(EditOrder::class, ['record' => $order->getRouteKey()])
+            ->assertActionVisible('updateArtistBooking')
+            ->callAction('updateArtistBooking', [
+                'artist_booking_status' => ArtistBookingStatus::Confirmed->value,
+                'internal_note' => 'Confirming requested performance.',
+            ]);
+        $component->assertHasErrors(['artist_booking_status']);
+
+        $this->assertSame(ArtistBookingStatus::Pending, $order->fresh()->artist_booking_status);
+        $this->assertSame(0, $order->histories()->count());
     }
 
     /** @return array{0: Order, 1: Product} */

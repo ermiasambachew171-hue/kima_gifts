@@ -8,6 +8,7 @@ use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
 use App\Models\TestimonialShowcase;
+use App\Services\DemoPaymentService;
 use App\Support\StorefrontData;
 use Illuminate\Database\Eloquent\Builder;
 use Inertia\Inertia;
@@ -75,11 +76,12 @@ class StorefrontController extends Controller
         ]);
     }
 
-    public function checkout(): Response
+    public function checkout(DemoPaymentService $demo): Response
     {
         return Inertia::render('Checkout', [
             ...$this->packageData(),
             'products' => $this->products()->get()->map(StorefrontData::product(...))->values(),
+            'paymentMode' => $demo->available() ? 'demo' : 'chapa',
         ]);
     }
 

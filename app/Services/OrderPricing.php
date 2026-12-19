@@ -18,8 +18,17 @@ use Illuminate\Validation\ValidationException;
 
 class OrderPricing
 {
-    public function place(array $data, ?int $userId): Order
+    public function place(array $data, ?int $userId, string $paymentGateway = 'chapa'): Order
     {
+        if (! in_array($paymentGateway, ['chapa', 'demo'], true)) {
+            throw ValidationException::withMessages(['checkout' => 'Unsupported payment flow.']);
+        }
+        // Keep the original Chapa idempotency hash compatible while preventing
+        // a demo checkout key from being reused for a real payment attempt.
+        if ($paymentGateway === 'demo') {
+            $data['payment_gateway'] = 'demo';
+        }
+
         $expectedCurrency = match ($data['buyer_mode'] ?? null) {
             'local' => 'ETB',
             'diaspora' => 'USD',
@@ -32,7 +41,7 @@ class OrderPricing
         $checkoutHash = hash('sha256', json_encode([$data, $userId], JSON_THROW_ON_ERROR));
 
         try {
-            return DB::transaction(function () use ($data, $userId, $checkoutHash): Order {
+            return DB::transaction(function () use ($data, $userId, $checkoutHash, $paymentGateway): Order {
                 if (! blank($data['checkout_key'] ?? null)) {
                     $existing = Order::where('checkout_key', $data['checkout_key'])->lockForUpdate()->first();
                     if ($existing) {
@@ -78,9 +87,9 @@ class OrderPricing
                     'delivery_fee' => $quote['delivery_fee'],
                     'total_amount' => $quote['total'],
                     'cost_gift_procurement' => $quote['procurement_cost'],
-                    'payment_gateway' => 'chapa',
+                    'payment_gateway' => $paymentGateway,
                     'payment_status' => PaymentStatus::Pending,
-                    'chapa_tx_ref' => 'kima-'.Str::lower(Str::random(24)),
+                    'chapa_tx_ref' => ($paymentGateway === 'demo' ? 'demo-' : 'kima-').Str::lower(Str::random(24)),
                     'status' => OrderStatus::OrderReceived,
                 ]);
 

@@ -5,6 +5,16 @@ import type { Addon, Artist, Category, Moment, Product, ProofMedia, SurprisePack
 
 interface PageProps {
     currency?: 'ETB' | 'USD';
+    auth?: { user?: { id: number; name: string; email: string; phone?: string | null; country?: string | null } | null };
+    paymentMode?: 'chapa' | 'demo';
+    demoOrder?: {
+        id: number; orderNumber: string; paymentStatus: string; statusLabel: string; currency: 'ETB' | 'USD';
+        subtotal: number; packageFee: number; artistFee: number; addonsFee: number; deliveryFee: number; total: number;
+        items: Array<{ name: string; quantity: number; total: number; options: string[] }>;
+        package?: { name: string; total: number } | null;
+        addons: Array<{ name: string; total: number }>;
+        artist?: { name: string; service?: string | null; total: number } | null;
+    };
     categories?: Category[];
     products?: Product[];
     product?: Product;
@@ -21,6 +31,7 @@ interface PageProps {
         recipientName: string; deliveryCity: string; subCity: string; address?: string | null; landmark?: string | null;
         deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null; package?: string | null;
         artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: ProofMedia[];
+        paymentMode?: 'chapa' | 'demo' | 'manual';
         history: Array<{ status: string; label: string; note?: string | null; createdAt?: string | null }>;
     };
     errors?: Record<string, string[]>;

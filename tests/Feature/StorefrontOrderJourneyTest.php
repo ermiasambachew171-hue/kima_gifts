@@ -8,6 +8,7 @@ use App\Enums\PaymentStatus;
 use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Order;
+use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
 use App\Services\OrderPricing;
@@ -54,6 +55,103 @@ class StorefrontOrderJourneyTest extends TestCase
         ]);
     }
 
+    public function test_individual_gift_options_quantities_addons_and_stock_are_server_authoritative(): void
+    {
+        $category = Category::create(['name' => 'Flowers', 'slug' => 'flowers', 'is_active' => true]);
+        $product = Product::create([
+            'category_id' => $category->id, 'name' => 'Configured Roses', 'slug' => 'configured-roses', 'sku' => 'CONFIGURED-ROSES',
+            'short_description' => 'Fresh roses', 'description' => 'Fresh roses',
+            'price_etb' => 1000, 'price_usd' => 20, 'stock_quantity' => 5, 'is_active' => true,
+        ]);
+        $attribute = $product->attributes()->create(['name' => 'Packaging', 'is_required' => true]);
+        $gold = $attribute->options()->create(['label' => 'Luxury Gold', 'extra_price_etb' => 150, 'extra_price_usd' => 3]);
+        $classic = $attribute->options()->create(['label' => 'Classic Black', 'extra_price_etb' => 0, 'extra_price_usd' => 0]);
+        $package = $this->createPackage();
+        $addon = PackageAddon::create([
+            'name' => 'Handwritten Card', 'description' => 'A handwritten message.',
+            'price_etb' => 200, 'price_usd' => 4, 'applicable_tiers' => ['vip'], 'is_active' => true,
+        ]);
+        $items = [
+            ['product_id' => $product->id, 'quantity' => 2, 'options' => [$attribute->id => $gold->id]],
+            ['product_id' => $product->id, 'quantity' => 1, 'options' => [$attribute->id => $classic->id]],
+        ];
+
+        $quote = $this->postJson('/api/v1/cart/calculate', [
+            'currency' => 'ETB', 'items' => $items, 'package_slug' => $package->slug,
+            'addon_ids' => [$addon->id], 'artist_id' => null,
+        ])->assertOk()->assertJson([
+            'subtotal' => 3300, 'package_fee' => 500, 'addons_fee' => 200,
+            'delivery_fee' => 100, 'total' => 4100,
+        ]);
+        $this->assertEquals(1150, $quote->json('items.0.unit_price'));
+        $this->assertEquals(2300, $quote->json('items.0.total'));
+        $this->assertEquals(1000, $quote->json('items.1.unit_price'));
+        $this->assertEquals(1000, $quote->json('items.1.total'));
+        $this->assertEquals(200, $quote->json('addons.0.unit_price'));
+
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout', 'mode' => 'test'],
+        ])]);
+        $payload = $this->payload($package);
+        $payload['items'] = $items;
+        $payload['addon_ids'] = [$addon->id];
+        $this->postJson('/api/v1/checkout/chapa/initialize', $payload)
+            ->assertCreated()->assertJson(['total' => 4100]);
+
+        $order = Order::query()->sole();
+        $this->assertSame(2, $order->items()->count());
+        $this->assertSame(1, $order->addons()->count());
+        $this->assertEquals(4100, $order->total_amount);
+        $this->assertEquals(1150, $order->items()->orderBy('id')->first()->unit_price);
+        $this->assertSame([$attribute->id => $gold->id], $order->items()->orderBy('id')->first()->selected_options);
+        $this->assertSame('Handwritten Card', $order->addons()->sole()->name);
+        $this->assertSame(5, $product->fresh()->stock_quantity);
+
+        $excessItems = [
+            ['product_id' => $product->id, 'quantity' => 3, 'options' => [$attribute->id => $gold->id]],
+            ['product_id' => $product->id, 'quantity' => 3, 'options' => [$attribute->id => $classic->id]],
+        ];
+        $this->postJson('/api/v1/cart/calculate', [
+            'currency' => 'ETB', 'items' => $excessItems, 'package_slug' => null, 'addon_ids' => [],
+        ])->assertUnprocessable()->assertJsonValidationErrors('items.0.quantity');
+
+        $payload['checkout_key'] = (string) Str::uuid();
+        $payload['items'] = $excessItems;
+        $this->postJson('/api/v1/checkout/chapa/initialize', $payload)
+            ->assertUnprocessable()->assertJsonValidationErrors('items.0.quantity');
+        $this->assertSame(1, Order::query()->count());
+        Http::assertSentCount(1);
+    }
+
+    public function test_quote_rejects_missing_or_invalid_gift_options_and_inapplicable_addons(): void
+    {
+        $category = Category::create(['name' => 'Flowers', 'slug' => 'flowers', 'is_active' => true]);
+        $product = Product::create([
+            'category_id' => $category->id, 'name' => 'Configured Roses', 'slug' => 'configured-roses', 'sku' => 'CONFIGURED-ROSES',
+            'short_description' => 'Fresh roses', 'description' => 'Fresh roses',
+            'price_etb' => 1000, 'price_usd' => 20, 'stock_quantity' => 5, 'is_active' => true,
+        ]);
+        $attribute = $product->attributes()->create(['name' => 'Packaging', 'is_required' => true]);
+        $option = $attribute->options()->create(['label' => 'Luxury Gold', 'extra_price_etb' => 150, 'extra_price_usd' => 3]);
+        $package = $this->createPackage();
+        $addon = PackageAddon::create([
+            'name' => 'Standard Only', 'description' => 'Standard package only.',
+            'price_etb' => 200, 'price_usd' => 4, 'applicable_tiers' => ['standard'], 'is_active' => true,
+        ]);
+
+        foreach ([[], [$attribute->id => 999999], [$attribute->id => $option->id]] as $index => $options) {
+            $this->postJson('/api/v1/cart/calculate', [
+                'currency' => 'ETB',
+                'items' => [['product_id' => $product->id, 'quantity' => 1, 'options' => $options]],
+                'package_slug' => $index === 2 ? $package->slug : null,
+                'addon_ids' => $index === 2 ? [$addon->id] : [],
+            ])->assertUnprocessable()->assertJsonValidationErrors($index === 2 ? 'addon_ids' : 'items.0.options');
+        }
+        $this->assertDatabaseCount('orders', 0);
+        Http::assertNothingSent();
+    }
+
     public function test_checkout_json_endpoint_replays_the_same_order_and_chapa_checkout(): void
     {
         $package = $this->createPackage();
@@ -74,6 +172,20 @@ class StorefrontOrderJourneyTest extends TestCase
         $this->assertDatabaseCount('orders', 1);
         $this->assertDatabaseCount('payment_transactions', 1);
         Http::assertSentCount(1);
+    }
+
+    public function test_checkout_rejects_invalid_phone_numbers_before_creating_an_order_or_contacting_chapa(): void
+    {
+        $payload = $this->payload($this->createPackage());
+        $payload['buyer']['phone'] = '123';
+        $payload['recipient']['alternate_phone'] = 'not-a-phone';
+
+        $this->postJson('/api/v1/checkout/chapa/initialize', $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['buyer.phone', 'recipient.alternate_phone']);
+
+        $this->assertDatabaseCount('orders', 0);
+        Http::assertNothingSent();
     }
 
     public function test_checkout_rejects_a_currency_that_does_not_match_the_buyer_mode(): void

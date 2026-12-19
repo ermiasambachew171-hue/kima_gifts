@@ -1,0 +1,144 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp, nextTick, type App as VueApp } from 'vue';
+import { router } from '@inertiajs/vue3';
+
+vi.mock('@/Lib/environment', () => ({
+    previewMode: false,
+    navigate: vi.fn(),
+    currentPath: () => window.location.pathname,
+    queryParams: () => new URLSearchParams(window.location.search),
+}));
+vi.mock('gsap', () => ({ default: { registerPlugin: vi.fn(), context: (callback: () => void) => { callback(); return { revert: vi.fn() }; }, utils: { toArray: () => [] }, from: vi.fn() } }));
+vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
+
+import TrackOrder from '../../resources/js/Pages/TrackOrder.vue';
+import { demoProducts } from '../../resources/js/Data/demo';
+import { setPageProps } from '../../resources/js/Lib/page';
+import { useShop } from '../../resources/js/Stores/useShop';
+
+const fetchMock = vi.fn();
+const visitMock = vi.fn();
+let verificationResponses: Response[] = [];
+let verificationBodies: Array<Record<string, unknown>> = [];
+let app: VueApp | undefined;
+let host: HTMLDivElement;
+
+function jsonResponse(body: unknown, status = 200): Response {
+    return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+}
+
+async function flush(): Promise<void> {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextTick();
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    const shop = useShop();
+    shop.clearCart();
+    shop.state.currency = 'ETB';
+    shop.state.cartOpen = false;
+    verificationResponses = [];
+    verificationBodies = [];
+    fetchMock.mockReset();
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === '/payment/chapa/verify') {
+            verificationBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+            return Promise.resolve(verificationResponses.shift() ?? jsonResponse({ paid: false, message: 'Still pending.' }, 202));
+        }
+        return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    visitMock.mockReset();
+    vi.spyOn(router, 'visit').mockImplementation(visitMock);
+});
+
+afterEach(() => {
+    app?.unmount();
+    app = undefined;
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+});
+
+async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa'): Promise<void> {
+    setPageProps({
+        trackingOrder: {
+            orderNumber: 'KG-TEST-1001', status: 'order_received', statusLabel: 'Order Received',
+            paymentStatus: 'pending', paymentMode, currency: 'ETB', total: 600,
+            recipientName: 'Recipient', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Test address',
+            deliveryDate: '2026-12-20', deliveryTimeWindow: '10:00 - 12:00', package: 'VIP Surprise',
+            artistName: null, artistAvatar: null, artistService: null, proofMedia: [], history: [],
+        },
+        flash: {}, errors: {},
+    });
+    window.history.pushState({}, '', '/track-order?order=KG-TEST-1001&payment_check=1');
+    app = createApp(TrackOrder);
+    app.mount(host);
+    await flush();
+}
+
+describe('production tracking payment verification', () => {
+    it('retries a pending verification once scheduled and clears the cart only after paid', async () => {
+        const shop = useShop();
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        verificationResponses = [
+            jsonResponse({ paid: false, message: 'Chapa is processing.' }, 202),
+            jsonResponse({ paid: true, status: 'paid', message: 'Payment verified.' }),
+        ];
+        await mountTracking();
+
+        expect(verificationBodies).toHaveLength(1);
+        expect(verificationBodies[0]).toEqual({ order_number: 'KG-TEST-1001' });
+        expect(shop.state.items).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(2499);
+        expect(verificationBodies).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await flush();
+
+        expect(verificationBodies).toHaveLength(2);
+        expect(shop.state.items).toHaveLength(0);
+        expect(visitMock).toHaveBeenCalledWith('/track-order?order=KG-TEST-1001');
+    });
+
+    it('bounds automatic pending retries and preserves the cart while unpaid', async () => {
+        const shop = useShop();
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        verificationResponses = Array.from({ length: 5 }, () => jsonResponse({ paid: false, message: 'Still pending.' }, 202));
+        await mountTracking();
+
+        for (let retry = 0; retry < 4; retry++) {
+            await vi.advanceTimersByTimeAsync(2500);
+            await flush();
+        }
+        expect(verificationBodies).toHaveLength(5);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await flush();
+        expect(verificationBodies).toHaveLength(5);
+        expect(shop.state.items).toHaveLength(1);
+        expect(visitMock).not.toHaveBeenCalled();
+        expect(host.textContent).toContain('Still pending.');
+    });
+
+    it('does not offer or execute Chapa checks for a manual payment', async () => {
+        await mountTracking('manual');
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(host.textContent).not.toContain('Check payment status');
+        expect(host.textContent).not.toContain('Retry Secure Payment');
+        expect(host.textContent).not.toContain('Open Demo Checkout');
+    });
+});

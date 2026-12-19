@@ -3,8 +3,10 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChapaPaymentController;
 use App\Http\Controllers\CheckoutController;
+use App\Http\Controllers\ContactController;
 use App\Http\Controllers\CustomerDashboardController;
 use App\Http\Controllers\CustomerFeedbackController;
+use App\Http\Controllers\DemoPaymentController;
 use App\Http\Controllers\OrderTrackingController;
 use App\Http\Controllers\StorefrontApiController;
 use App\Http\Controllers\StorefrontController;
@@ -32,7 +34,12 @@ Route::post('/feedback', [CustomerFeedbackController::class, 'store'])->middlewa
 Route::get('/payment/chapa/callback', [ChapaPaymentController::class, 'callback'])->name('payment.chapa.callback');
 Route::get('/payment/chapa/return', [ChapaPaymentController::class, 'returnUrl'])->name('payment.chapa.return');
 Route::post('/payment/chapa/retry', [ChapaPaymentController::class, 'retry'])->middleware('throttle:10,1')->name('payment.chapa.retry');
+Route::post('/payment/chapa/verify', [ChapaPaymentController::class, 'verify'])->middleware('throttle:30,1')->name('payment.chapa.verify');
 Route::post('/webhooks/chapa', [ChapaPaymentController::class, 'webhook'])->middleware('throttle:120,1')->name('payment.chapa.webhook');
+// Every demo action independently enforces the local/no-credentials gate.
+Route::get('/checkout/demo/{order}', [DemoPaymentController::class, 'show'])->name('payment.demo.show');
+Route::post('/checkout/demo/{order}/simulate', [DemoPaymentController::class, 'simulate'])->middleware('throttle:10,1')->name('payment.demo.simulate');
+Route::post('/payment/demo/retry', [DemoPaymentController::class, 'retry'])->middleware('throttle:10,1')->name('payment.demo.retry');
 
 Route::prefix('api/v1')->group(function () {
     Route::post('/currency', [StorefrontApiController::class, 'currency'])->middleware('throttle:30,1');
@@ -44,6 +51,7 @@ Route::prefix('api/v1')->group(function () {
 });
 Route::get('/about', [StorefrontController::class, 'about'])->name('about');
 Route::get('/contact', [StorefrontController::class, 'contact'])->name('contact');
+Route::post('/contact', [ContactController::class, 'store'])->middleware('throttle:6,1')->name('contact.store');
 Route::get('/privacy', [StorefrontController::class, 'privacy'])->name('privacy');
 Route::get('/terms', [StorefrontController::class, 'terms'])->name('terms');
 Route::middleware('guest')->group(function () {

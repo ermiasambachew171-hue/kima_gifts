@@ -23,6 +23,8 @@ const contact = ref(params.get('email') ?? params.get('phone') ?? '');
 const demoSearched = ref(previewMode && (params.has('demo') || params.has('order')));
 const loading = ref(false);
 const retrying = ref(false);
+const checkingPayment = ref(false);
+const paymentMessage = ref('');
 const error = ref(props.errors?.order_number?.[0] ?? props.errors?.email?.[0] ?? props.errors?.phone?.[0] ?? '');
 const feedbackOpen = ref(false);
 const feedbackRatings = reactive({
@@ -54,6 +56,8 @@ const serverOrder = computed<TrackingOrder | null>(() => {
 });
 watch(() => props.trackingOrder, () => { liveOrder.value = null; });
 let pollTimer: number | undefined;
+let paymentTimer: number | undefined;
+let paymentAttempts = 0;
 let polling = false;
 async function pollTracking() {
     const order = serverOrder.value;
@@ -73,8 +77,56 @@ async function pollTracking() {
         polling = false;
     }
 }
-onMounted(() => { if (!previewMode) pollTimer = window.setInterval(pollTracking, 15000); });
-onUnmounted(() => { if (pollTimer) window.clearInterval(pollTimer); });
+function xsrfToken(): string {
+    const cookie = document.cookie.split('; ').find((entry) => entry.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)) : '';
+}
+async function checkPayment(): Promise<void> {
+    const order = serverOrder.value;
+    if (previewMode || !order || order.paymentMode === 'demo' || order.paymentMode === 'manual' || checkingPayment.value) return;
+    const restartingScheduledCheck = !!paymentTimer;
+    if (paymentTimer) window.clearTimeout(paymentTimer);
+    paymentTimer = undefined;
+    if (restartingScheduledCheck) paymentAttempts = 0;
+    checkingPayment.value = true;
+    paymentMessage.value = '';
+    try {
+        const response = await fetch('/payment/chapa/verify', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-XSRF-TOKEN': xsrfToken() },
+            body: JSON.stringify({ order_number: order.orderNumber, ...accessFields() }),
+        });
+        const result = await response.json() as { paid?: boolean; message?: string; errors?: Record<string, string[]> };
+        if (response.ok && result.paid) {
+            if (paymentTimer) window.clearTimeout(paymentTimer);
+            clearCart();
+            router.visit(`/track-order?order=${encodeURIComponent(order.orderNumber)}`);
+            return;
+        }
+        paymentMessage.value = result.message ?? Object.values(result.errors ?? {})[0]?.[0] ?? 'Payment is still pending. No order has been marked as paid.';
+        if (response.status === 202 && paymentAttempts < 4 && document.visibilityState === 'visible') {
+            paymentAttempts++;
+            paymentTimer = window.setTimeout(() => {
+                paymentTimer = undefined;
+                void checkPayment();
+            }, 2500);
+        }
+    } catch {
+        paymentMessage.value = 'The payment check could not reach the server. Your order is still saved; please try again.';
+    } finally {
+        checkingPayment.value = false;
+    }
+}
+onMounted(() => {
+    if (!previewMode) {
+        pollTimer = window.setInterval(pollTracking, 15000);
+        if (params.has('payment_check')) void checkPayment();
+    }
+});
+onUnmounted(() => {
+    if (pollTimer) window.clearInterval(pollTimer);
+    if (paymentTimer) window.clearTimeout(paymentTimer);
+});
 const searched = computed(() => previewMode ? demoSearched.value : !!serverOrder.value);
 const currentStage = computed(() => {
     if (previewMode) return demoStage.value;
@@ -82,7 +134,7 @@ const currentStage = computed(() => {
     return index < 0 ? 0 : index;
 });
 const demoOrder: TrackingOrder = {
-    orderNumber: 'KG-DEMO-1001', status: 'surprise_arrangement', statusLabel: 'Artist & Surprise Arrangement', paymentStatus: 'paid', currency: 'ETB', total: 6450,
+    orderNumber: 'KG-DEMO-1001', status: 'surprise_arrangement', statusLabel: 'Artist & Surprise Arrangement', paymentStatus: 'paid', paymentMode: 'demo', currency: 'ETB', total: 6450,
     recipientName: 'Sara Bekele', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Near Friendship Center', landmark: 'Friendship Center', deliveryDate: '2026-12-18', deliveryTimeWindow: '14:00 - 16:00', giftMessage: 'Happy birthday, my love. So proud of you.', package: 'VIP Surprise', artistName: 'Teddy Afa', artistAvatar: '/images/ethiopian-artist.jpg', proofMedia: [],
     history: stages.map((stage, index) => ({ status: statusKeys[index]!, label: stage.title, note: stage.description, createdAt: index <= 4 ? stage.time : null })),
 };
@@ -108,6 +160,8 @@ function stageTime(index: number): string {
     return history?.createdAt ? new Date(history.createdAt).toLocaleString() : 'Pending';
 }
 function stageDescription(index: number): string {
+    if (index === 1 && displayOrder.value.paymentMode === 'demo') return 'Local demo only: a simulated outcome was recorded. No Chapa request or real charge occurred.';
+    if (index === 1 && displayOrder.value.paymentMode === 'manual') return 'Payment was confirmed manually by an authorized team member with an audit reference.';
     if (previewMode) return index <= demoStage.value ? stages[index]!.description : 'Waiting for the previous step.';
     const history = serverOrder.value?.history.find((item) => item.status === statusKeys[index]);
     return history?.note || (index <= currentStage.value ? stages[index]!.description : 'Waiting for the previous step.');
@@ -129,10 +183,11 @@ function track() {
     router.get('/track-order', { order_number: orderNumber.value, ...accessFields() }, { preserveState: true, preserveScroll: true, onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to find this order.'; }, onFinish: () => loading.value = false });
 }
 function retryPayment() {
-    if (previewMode) return;
+    if (previewMode || displayOrder.value.paymentMode === 'manual') return;
     retrying.value = true;
     error.value = '';
-    router.post('/payment/chapa/retry', { order_number: displayOrder.value.orderNumber, ...accessFields() }, {
+    const endpoint = displayOrder.value.paymentMode === 'demo' ? '/payment/demo/retry' : '/payment/chapa/retry';
+    router.post(endpoint, { order_number: displayOrder.value.orderNumber, ...accessFields() }, {
         onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to initialize payment.'; },
         onFinish: () => { retrying.value = false; },
     });
@@ -148,7 +203,8 @@ function sendFeedback() {
     <section class="forest-gradient py-14 text-ivory"><div class="site-container text-center" data-hero><p class="eyebrow justify-center text-gold">Every step, shared with you</p><h1 class="mt-4 font-display text-5xl">Track Your Surprise</h1><p class="mx-auto mt-4 max-w-xl text-sm leading-7 text-ivory/60">From our door to their smile, follow your Kima order in real time.</p><form class="mx-auto mt-8 flex max-w-2xl flex-col gap-3 rounded-2xl bg-white p-3 text-left sm:flex-row" @submit.prevent="track"><div class="flex-1"><label for="tracking-number" class="sr-only">Order number</label><input id="tracking-number" v-model="orderNumber" class="field border-0" placeholder="Order number (e.g. KG-2026-0001)" /></div><div v-if="!previewMode" class="flex-1"><label for="tracking-contact" class="sr-only">Checkout email or phone</label><input id="tracking-contact" v-model="contact" type="text" class="field border-0" placeholder="Checkout email or phone" /></div><button class="btn-gold shrink-0" :disabled="loading">{{ loading ? 'Finding…' : 'Track Order →' }}</button></form><p v-if="error" class="mt-3 text-xs text-red-200">{{ error }}</p><p class="mt-4 text-[11px] text-ivory/40">Your order number is in your confirmation email. <button v-if="previewMode" class="text-gold underline" @click="orderNumber = 'KG-DEMO-1001'; track()">Try a demo tracking number</button></p></div></section>
     <section v-if="props.flash?.success" class="border-b border-gold/20 bg-gold/10"><div class="site-container py-4 text-center text-sm font-semibold text-emerald-dark">{{ props.flash.success }}</div></section>
     <section v-if="props.flash?.error" class="border-b border-red-200 bg-red-50"><div class="site-container py-4 text-center text-sm font-semibold text-red-700">{{ props.flash.error }}</div></section>
-    <section v-if="searched" class="section-space bg-ivory"><div class="site-container max-w-5xl"><div v-if="['pending', 'failed'].includes(displayOrder.paymentStatus)" class="mb-6 flex flex-col gap-4 rounded-xl border border-gold/30 bg-gold/10 px-5 py-4 text-sm leading-6 text-charcoal/65 sm:flex-row sm:items-center sm:justify-between"><p><strong class="text-emerald-dark">{{ displayOrder.paymentStatus === 'failed' ? 'Payment was not completed.' : 'Payment pending.' }}</strong> Your order will not move into preparation until payment is verified.</p><button v-if="!previewMode" class="btn-forest shrink-0 text-xs" :disabled="retrying" @click="retryPayment">{{ retrying ? 'Contacting Chapa…' : 'Retry Secure Payment →' }}</button></div><div class="mb-8 flex flex-col justify-between gap-5 rounded-2xl border border-charcoal/10 bg-white p-6 sm:flex-row sm:items-center" data-reveal><div><div class="flex flex-wrap items-center gap-3"><h2 class="font-display text-3xl text-emerald-dark">{{ displayOrder.orderNumber.toUpperCase() }}</h2><span class="rounded-full bg-gold/15 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-gold-dark">{{ displayOrder.package || 'Gift Order' }}</span></div><p class="mt-2 text-sm text-charcoal/50">For <strong class="text-charcoal/70">{{ displayOrder.recipientName }}</strong> · {{ displayOrder.deliveryCity }} · {{ displayOrder.deliveryDate }}, {{ displayOrder.deliveryTimeWindow }}</p></div><div class="sm:text-right"><p class="text-[10px] font-bold uppercase tracking-widest text-charcoal/40">Order total</p><p class="mt-1 font-display text-2xl font-semibold text-emerald-dark">{{ formatMoney(displayOrder.total, displayOrder.currency) }}</p></div></div>
+    <section v-if="searched" class="section-space bg-ivory"><div class="site-container max-w-5xl"><div v-if="displayOrder.paymentMode === 'demo'" class="mb-6 rounded-xl border border-gold/35 bg-gold/10 px-5 py-4 text-sm leading-6 text-charcoal/65"><strong class="text-emerald-dark">Local demo order — no real payment occurred.</strong> This tracking journey contains simulated data only and is not a real purchase.</div>
+        <div v-if="['pending', 'failed'].includes(displayOrder.paymentStatus)" class="mb-6 rounded-xl border border-gold/30 bg-gold/10 px-5 py-4 text-sm leading-6 text-charcoal/65"><div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><p><strong class="text-emerald-dark">{{ displayOrder.paymentStatus === 'failed' ? 'Payment was not completed.' : 'Payment pending.' }}</strong> {{ displayOrder.paymentMode === 'demo' ? 'This local simulation has not recorded a successful outcome.' : 'Your order is saved and will not move into preparation until payment is verified.' }}</p><div class="flex shrink-0 flex-col gap-2 sm:flex-row"><button v-if="!previewMode && displayOrder.paymentMode === 'chapa'" class="btn-outline shrink-0 text-xs" :disabled="checkingPayment || retrying" @click="checkPayment">{{ checkingPayment ? 'Checking with Chapa…' : 'Check payment status' }}</button><button v-if="!previewMode && displayOrder.paymentMode !== 'manual'" class="btn-forest shrink-0 text-xs" :disabled="retrying || checkingPayment" @click="retryPayment">{{ retrying ? (displayOrder.paymentMode === 'demo' ? 'Opening demo checkout…' : 'Opening secure checkout…') : displayOrder.paymentMode === 'demo' ? 'Open Demo Checkout →' : 'Retry Secure Payment →' }}</button></div></div><p v-if="paymentMessage" class="mt-3 text-xs font-semibold text-gold-dark" role="status">{{ paymentMessage }}</p></div><div class="mb-8 flex flex-col justify-between gap-5 rounded-2xl border border-charcoal/10 bg-white p-6 sm:flex-row sm:items-center" data-reveal><div><div class="flex flex-wrap items-center gap-3"><h2 class="font-display text-3xl text-emerald-dark">{{ displayOrder.orderNumber.toUpperCase() }}</h2><span class="rounded-full bg-gold/15 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-gold-dark">{{ displayOrder.package || 'Gift Order' }}</span></div><p class="mt-2 text-sm text-charcoal/50">For <strong class="text-charcoal/70">{{ displayOrder.recipientName }}</strong> · {{ displayOrder.deliveryCity }} · {{ displayOrder.deliveryDate }}, {{ displayOrder.deliveryTimeWindow }}</p></div><div class="sm:text-right"><p class="text-[10px] font-bold uppercase tracking-widest text-charcoal/40">Order total</p><p class="mt-1 font-display text-2xl font-semibold text-emerald-dark">{{ formatMoney(displayOrder.total, displayOrder.currency) }}</p></div></div>
         <div class="rounded-2xl border border-charcoal/10 bg-white p-6 shadow-sm sm:p-8" data-reveal><div class="mb-8 flex items-center justify-between"><div><p class="eyebrow">Live order journey</p><h2 class="mt-2 font-display text-2xl text-emerald-dark">{{ displayOrder.statusLabel }}</h2></div><span class="relative flex h-3 w-3"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-gold opacity-75" /><span class="relative inline-flex h-3 w-3 rounded-full bg-gold" /></span></div>
             <div class="relative mb-10 hidden md:block"><div class="absolute left-[7%] right-[7%] top-6 h-1 rounded bg-charcoal/10" /><div class="absolute left-[7%] top-6 h-1 rounded bg-gold transition-all duration-700" :style="{ width: `${progress * 0.86}%` }" /><div class="relative grid grid-cols-7"><div v-for="(stage,index) in stages" :key="stage.title" class="flex flex-col items-center text-center"><span class="relative z-10 flex h-12 w-12 items-center justify-center rounded-full border-4 border-white transition" :class="index <= currentStage ? 'bg-emerald text-gold shadow-md' : 'bg-charcoal/10 text-charcoal/35'"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" :d="index < currentStage ? 'm5 12 4 4L19 6' : stage.icon" /></svg></span><p class="mt-3 text-[11px] font-bold leading-tight" :class="index <= currentStage ? 'text-emerald-dark' : 'text-charcoal/35'">{{ stage.short }}</p></div></div></div>
             <div class="space-y-0"><div v-for="(stage,index) in stages" :key="stage.title" class="relative flex gap-5 pb-7 last:pb-0"><div v-if="index < stages.length - 1" class="absolute bottom-0 left-[19px] top-10 w-px" :class="index < currentStage ? 'bg-gold' : 'bg-charcoal/10'" /><span class="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full" :class="index < currentStage ? 'bg-emerald text-gold' : index === currentStage ? 'bg-gold text-emerald-dark ring-4 ring-gold/15' : 'bg-charcoal/5 text-charcoal/30'"><span v-if="index < currentStage">✓</span><svg v-else class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path :d="stage.icon" /></svg></span><div class="flex-1 pt-1"><div class="flex flex-col justify-between gap-1 sm:flex-row"><h3 class="text-sm font-bold" :class="index <= currentStage ? 'text-emerald-dark' : 'text-charcoal/35'">{{ stage.title }}</h3><span class="text-[11px]" :class="index <= currentStage ? 'text-charcoal/45' : 'text-charcoal/25'">{{ stageTime(index) }}</span></div><p class="mt-1.5 text-xs leading-5" :class="index <= currentStage ? 'text-charcoal/55' : 'text-charcoal/30'">{{ stageDescription(index) }}</p><div v-if="index === 4 && currentStage >= 4 && displayOrder.artistName" class="mt-3 flex items-center gap-3 rounded-xl bg-cream/70 p-3"><img :src="displayOrder.artistAvatar || '/images/ethiopian-artist.jpg'" :alt="displayOrder.artistName" class="h-10 w-10 rounded-full object-cover" /><div><p class="text-xs font-bold text-emerald-dark">{{ displayOrder.artistName }} · Artist assigned</p><p class="text-[10px] text-charcoal/45">{{ displayOrder.artistService || displayOrder.package }}</p></div><span class="ml-auto text-lg text-emerald">✓</span></div></div></div></div>

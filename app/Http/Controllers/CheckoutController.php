@@ -6,8 +6,10 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
 use App\Models\Order;
 use App\Services\ChapaService;
+use App\Services\DemoPaymentService;
 use App\Services\OrderPricing;
 use App\Support\OrderAccess;
+use App\Rules\ValidPhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -15,15 +17,20 @@ use Inertia\Inertia;
 
 class CheckoutController extends Controller
 {
-    public function store(Request $request, OrderPricing $pricing, ChapaService $chapa)
+    public function store(Request $request, OrderPricing $pricing, ChapaService $chapa, DemoPaymentService $demo)
     {
-        $order = $pricing->place($this->validatedData($request), $request->user()?->id);
+        $paymentGateway = $demo->available() ? 'demo' : 'chapa';
+        $order = $pricing->place($this->validatedData($request), $request->user()?->id, $paymentGateway);
+        OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
-            OrderAccess::grant($request, $order);
             $request->session()->put('kima_clear_cart', true);
 
             return redirect()->route('orders.track', ['order' => $order->order_number])
                 ->with('success', 'This order is already paid. No new payment was started.');
+        }
+
+        if ($paymentGateway === 'demo') {
+            return redirect()->route('payment.demo.show', $order);
         }
 
         try {
@@ -34,11 +41,17 @@ class CheckoutController extends Controller
         }
     }
 
-    public function storeJson(Request $request, OrderPricing $pricing, ChapaService $chapa): JsonResponse
+    public function storeJson(Request $request, OrderPricing $pricing, ChapaService $chapa, DemoPaymentService $demo): JsonResponse
     {
-        $order = $pricing->place($this->validatedData($request), $request->user()?->id);
+        $paymentGateway = $demo->available() ? 'demo' : 'chapa';
+        $order = $pricing->place($this->validatedData($request), $request->user()?->id, $paymentGateway);
+        OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
             return response()->json($this->payload($order, null));
+        }
+
+        if ($paymentGateway === 'demo') {
+            return response()->json($this->payload($order->fresh(), route('payment.demo.show', $order)), 201);
         }
 
         try {
@@ -65,14 +78,14 @@ class CheckoutController extends Controller
             'buyer' => ['required', 'array'],
             'buyer.name' => ['required', 'string', 'max:120'],
             'buyer.email' => ['required', 'email', 'max:190'],
-            'buyer.phone' => ['required', 'string', 'max:32'],
+            'buyer.phone' => ['required', 'string', 'max:32', new ValidPhoneNumber],
             'buyer.country' => ['required', 'string', 'max:80'],
             'buyer.city' => ['nullable', 'string', 'max:100'],
             'recipient' => ['required', 'array'],
             'recipient.name' => ['required', 'string', 'max:120'],
             'recipient.email' => ['nullable', 'email', 'max:190'],
-            'recipient.phone' => ['required', 'string', 'max:32'],
-            'recipient.alternate_phone' => ['nullable', 'string', 'max:32'],
+            'recipient.phone' => ['required', 'string', 'max:32', new ValidPhoneNumber],
+            'recipient.alternate_phone' => ['nullable', 'string', 'max:32', new ValidPhoneNumber],
             'recipient.save' => ['nullable', 'boolean'],
             'delivery' => ['required', 'array'],
             'delivery.city' => ['required', 'string', 'max:100'],
@@ -113,6 +126,7 @@ class CheckoutController extends Controller
     {
         return [
             'order_number' => $order->order_number,
+            'payment_mode' => $order->payment_gateway,
             'checkout_url' => $checkoutUrl,
             'payment_status' => $order->payment_status->value,
             'currency' => $order->currency,

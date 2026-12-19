@@ -6,6 +6,7 @@ A cross-border and local Ethiopian e-commerce platform for thoughtful gifts, art
 
 - PHP 8.3+, Laravel 13, MySQL 8+
 - Vue 3 + TypeScript, Inertia.js (CSR only), Tailwind CSS 4, GSAP/ScrollTrigger
+- Vueform Multiselect, Vue DatePicker, vue-tel-input, and libphonenumber-js form controls
 - FilamentPHP 5, Filament Shield 4, Spatie Permission
 - Vite assets compiled locally; no Node.js runtime required on shared hosting
 
@@ -15,7 +16,7 @@ A cross-border and local Ethiopian e-commerce platform for thoughtful gifts, art
 composer install
 cp .env.example .env
 php artisan key:generate
-# Configure MySQL, admin credentials, and optional Chapa test credentials in .env.
+# Configure MySQL, admin credentials, mail recipient, and optional Chapa test credentials in .env.
 # Keep ARENA_PREVIEW=false for an ordinary local HTTP installation.
 php artisan migrate --seed
 php artisan filament:assets
@@ -34,13 +35,35 @@ npm ci
 npm run dev:preview
 ```
 
-The preview adapter uses clearly marked demo data and never represents a real payment. Production requests use Laravel routes and database-backed catalog, account, order, and tracking data. Chapa hosted checkout is initialized and verified server-side; browser callback fields alone never mark an order paid.
+The preview adapter uses clearly marked demo data and never represents a real payment. Static-preview checkout and tracking are simulations only; they do not submit orders, send Contact messages, or contact Chapa. Production requests use Laravel routes and database-backed catalog, account, order, and tracking data. Chapa hosted checkout is initialized and verified server-side; browser callback fields alone never mark an order paid.
+
+## Payment modes
+
+**Real Chapa test or live checkout** is the default when the local simulator is disabled. Set matching `CHAPA_PUBLIC_KEY`, `CHAPA_SECRET_KEY`, `CHAPA_MODE`, callback/return URLs, and webhook secret. Every successful return, callback, or webhook re-queries Chapa and validates the reference, amount, currency, and mode before fulfillment. A fast return can produce a retryable pending state; it never marks an order paid by itself. Order-specific return redirects require an existing authorized session; other returners must verify their order number and checkout contact on the tracking page.
+
+**Local demo simulator** is a separate, explicitly gated flow. To try it locally, use all of these values and restart/rebuild the config cache:
+
+```dotenv
+APP_ENV=local
+CHAPA_DEMO_ENABLED=true
+CHAPA_MODE=test
+CHAPA_PUBLIC_KEY=
+CHAPA_SECRET_KEY=
+```
+
+The simulator returns 404 unless every condition holds. It is unavailable in production, in non-local environments, in live mode, or whenever either Chapa key is present. Its successful references begin with `DEMO-`; it makes no Chapa HTTP request and always labels the outcome as a simulation, not a charge or real purchase. Checkout keys are bound to their payload and gateway, so switching between demo and Chapa requires a fresh checkout review rather than reusing the old key.
+
+**Manual offline payment confirmation** is restricted to authorized Filament users with both `update_order` and `advance_order_stage`. It requires an independently verified reference, an audit note, and explicit confirmation. It never calls Chapa and cannot convert a demo order into a real payment.
+
+## Forms and legal information
+
+Reusable wrappers use the installed Multiselect, DatePicker, and international phone libraries. Server-side validation still applies, including international phone rules, gift options, aggregate stock, add-on eligibility, and current database prices. Legal links open the same copy used by `/privacy` and `/terms` in a modal without clearing the current form. The Contact form posts to a throttled Laravel endpoint and sends through the configured mailer to `MAIL_TO_ADDRESS`, with the customer as reply-to; static preview clearly reports that delivery is unavailable.
 
 ## Demo administration
 
 The local seeder creates `admin@kimagifts.com` with the role `super_admin`. Set `ADMIN_EMAIL`, `ADMIN_NAME`, and a strong `ADMIN_PASSWORD` in `.env` **before** running the seeder. The fallback password is for local evaluation only and is rejected in production.
 
-Admin panel: `/admin`. The panel includes catalog and artist management, order workflow and proof actions, profitability tracking, Shield role management, and permission-guarded BI reports.
+Admin panel: `/admin`. The panel includes catalog and artist management, order workflow and proof actions, profitability tracking, Shield role management, and permission-guarded BI reports. Quick actions enforce their permissions in both visibility checks and action handlers: manual payment requires two workflow permissions plus reference/note/confirmation, delivery assignment writes an internal history audit, and artist confirmation requires a note and rechecks date conflicts while holding the artist lock.
 
 Policies and role permissions are versioned in `app/Policies` and `database/seeders/RolePermissionSeeder.php`. After changing resources, regenerate them in a **non-production** PHP environment:
 
@@ -53,7 +76,7 @@ Shield's destructive CLI commands are prohibited automatically when `APP_ENV=pro
 
 ## Storefront
 
-The storefront includes the luxury homepage, filterable catalog, configurable products, surprise-package builder, artist directory and booking selection, consented moments gallery, dual-audience checkout, authenticated customer dashboard, and credential-protected seven-stage tracking. Demo data is used only in the explicit Vite preview; Laravel requests use database-backed serializers and server-recalculated order totals.
+The storefront includes the luxury homepage, filterable catalog, configurable products, surprise-package builder with individual gifts and package add-ons, artist directory and booking selection, consented moments gallery, dual-audience checkout, authenticated customer dashboard, and credential-protected seven-stage tracking. Gift options and quantities remain separate cart lines, stock is checked across all configurations, and checkout displays server-returned line totals before submitting the same server-priced payload. Demo data is used only in the explicit Vite preview; Laravel requests use database-backed serializers and server-recalculated order totals.
 
 ## Verification
 

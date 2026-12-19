@@ -170,6 +170,7 @@ class StorefrontData
             'status' => $order->status->value,
             'statusLabel' => $order->status->label(),
             'paymentStatus' => $order->payment_status->value,
+            'paymentMode' => in_array($order->payment_gateway, ['demo', 'manual'], true) ? $order->payment_gateway : 'chapa',
             'currency' => $order->currency,
             'total' => (float) $order->total_amount,
             'recipientName' => $order->recipient_name,

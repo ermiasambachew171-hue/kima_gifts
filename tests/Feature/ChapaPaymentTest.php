@@ -363,6 +363,124 @@ class ChapaPaymentTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_fast_return_preserves_order_context_and_can_be_rechecked_without_marking_paid_early(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::sequence()
+            ->push(['status' => 'error', 'message' => 'Transaction not found'], 404)
+            ->push($this->verification($transaction->tx_ref))]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number, 'payment_check' => 1]));
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertOk()->assertJson(['paid' => true, 'status' => 'paid', 'orderStatus' => 'payment_confirmed']);
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('CHAPA-REF-1', $order->fresh()->payment_reference);
+    }
+
+    public function test_pending_verification_endpoint_returns_retryable_status_without_fulfilling(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response(['status' => 'error', 'message' => 'Transaction is processing'], 409)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertStatus(202)->assertJson(['status' => 'pending', 'paid' => false]);
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    public function test_fast_return_does_not_grant_order_access_without_an_authorized_session(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response(['status' => 'error', 'message' => 'Transaction not found'], 404)]);
+
+        $this->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track'))
+            ->assertSessionMissing('kima_order_access');
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
+    public function test_successful_fast_return_verifies_payment_without_granting_access_to_an_unauthorized_session(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $this->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track'))
+            ->assertSessionMissing('kima_order_access')
+            ->assertSessionMissing('kima_clear_cart');
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $order->fresh()->status);
+    }
+
+    public function test_successful_fast_return_preserves_context_for_an_authorized_session(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number]))
+            ->assertSessionHas('kima_order_access', $order->id)
+            ->assertSessionHas('kima_clear_cart', true);
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+    }
+
+    public function test_unexplained_chapa_conflict_is_not_misreported_as_still_processing(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response(['status' => 'error', 'message' => 'Transaction was cancelled'], 409)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertUnprocessable()->assertJson(['received' => false]);
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    public function test_verification_endpoint_rejects_invalid_access_before_contacting_chapa(): void
+    {
+        [$order] = $this->createPaymentAttempt();
+        Http::fake();
+
+        $this->postJson('/payment/chapa/verify', [
+            'order_number' => $order->order_number, 'email' => 'wrong@example.com',
+        ])->assertUnprocessable()->assertJsonValidationErrors('order_number');
+
+        Http::assertNothingSent();
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
+    public function test_fast_return_with_mismatched_verification_fails_closed_with_order_support_context(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['amount'] = '1.00';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number]));
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
     /** @return array{0: Order, 1: PaymentTransaction} */
     private function createPaymentAttempt(): array
     {

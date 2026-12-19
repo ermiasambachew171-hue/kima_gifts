@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\InventoryException;
 use App\Exceptions\PaymentException;
+use App\Exceptions\PaymentVerificationPendingException;
 use App\Mail\OrderStatusUpdated;
 use App\Models\Order;
 use App\Models\OrderStatusHistory;
@@ -24,6 +25,9 @@ class ChapaService
         $secret = $this->secret();
         $result = DB::transaction(function () use ($order, $secret): array {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            if ($order->payment_gateway !== 'chapa') {
+                throw new PaymentException('This order does not use Chapa. Use its original payment flow or contact support.', 409);
+            }
             if (! in_array($order->payment_status, [PaymentStatus::Pending, PaymentStatus::Failed], true)
                 || $order->status !== OrderStatus::OrderReceived) {
                 throw new PaymentException('This order is not eligible for a new payment attempt.', 409);
@@ -127,6 +131,11 @@ class ChapaService
         if (! $transaction) {
             throw new PaymentException('Unknown payment reference.', 404);
         }
+        if ($transaction->order->payment_gateway !== 'chapa'
+            || in_array(strtolower((string) $transaction->mode), ['demo', 'manual'], true)) {
+            Log::warning('Chapa verification rejected for a non-Chapa order', ['order_id' => $transaction->order_id]);
+            throw new PaymentException('This payment attempt does not belong to the Chapa flow.', 409);
+        }
         if ($transaction->status === 'paid'
             && $transaction->order->payment_status === PaymentStatus::Paid
             && in_array($event, [null, '', 'charge.success'], true)) {
@@ -152,15 +161,22 @@ class ChapaService
     {
         try {
             $response = $this->client($this->secret())
-                ->retry(2, 200)
                 ->get('/v1/transaction/verify/'.rawurlencode($txRef));
         } catch (Throwable $exception) {
-            throw new PaymentException('Unable to verify the transaction with Chapa.', 503, $exception);
+            throw new PaymentVerificationPendingException('Chapa is temporarily unreachable. Your payment has not been marked as paid; please check again shortly.', 503, $exception);
         }
 
         $body = $response->json();
+        $message = strtolower((string) ($body['message'] ?? ''));
+        $notReady = $response->serverError()
+            || in_array($response->status(), [404, 425, 429], true)
+            || (in_array($response->status(), [400, 409, 422], true)
+                && preg_match('/not[ _-]?found|pending|processing|not[ _-]?ready/', $message));
+        if ($notReady) {
+            throw new PaymentVerificationPendingException('Chapa has not made this transaction available for verification yet. No order has been marked as paid; please check again shortly.', 503);
+        }
         if (! $response->successful() || ($body['status'] ?? null) !== 'success' || ! is_array($body['data'] ?? null)) {
-            throw new PaymentException('Chapa could not verify this transaction.', $response->serverError() ? 503 : 422);
+            throw new PaymentException('Chapa could not verify this transaction.', 422);
         }
 
         return $body['data'];
@@ -211,6 +227,8 @@ class ChapaService
                 } else {
                     $order->forceFill([
                         'payment_status' => PaymentStatus::Paid,
+                        'payment_reference' => $reference,
+                        'paid_at' => now(),
                         'chapa_tx_ref' => $transaction->tx_ref,
                         'chapa_reference' => $reference,
                     ])->save();

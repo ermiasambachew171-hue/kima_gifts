@@ -59,8 +59,13 @@ describe('storefront page runtime smoke tests', () => {
     ] as const)('resolves the preview alias %s', async (path, expectedText) => {
         window.history.pushState({}, '', path);
         app = createApp((await import('../../resources/js/App.vue')).default);
+        const routeErrors: unknown[] = [];
+        app.config.errorHandler = (error) => { routeErrors.push(error); };
         app.mount(host);
-        await vi.waitFor(() => expect(host.textContent).toContain(expectedText));
+        await vi.waitFor(() => {
+            expect(routeErrors).toEqual([]);
+            expect(host.textContent).toContain(expectedText);
+        }, { timeout: 5_000 });
         expect(host.textContent).not.toContain('We can’t find that page.');
     });
 

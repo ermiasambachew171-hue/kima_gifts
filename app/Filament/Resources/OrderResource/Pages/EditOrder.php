@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\OrderResource\Pages;
 
+use App\Filament\Actions\OrderQuickActions;
 use App\Filament\Actions\OrderWorkflowActions;
 use App\Filament\Resources\OrderResource;
 use Filament\Actions\ViewAction;
@@ -15,7 +16,10 @@ class EditOrder extends EditRecord
     {
         return [
             ViewAction::make(),
+            OrderQuickActions::confirmManualPayment(),
             OrderWorkflowActions::advanceStage(),
+            OrderQuickActions::assignDelivery(),
+            OrderQuickActions::updateArtistBooking(),
             OrderWorkflowActions::uploadProof(),
             OrderWorkflowActions::cancelOrder(),
         ];

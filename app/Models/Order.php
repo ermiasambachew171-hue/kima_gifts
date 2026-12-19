@@ -22,6 +22,7 @@ class Order extends Model
             'is_anonymous' => 'boolean',
             'inventory_committed_at' => 'datetime',
             'inventory_restocked_at' => 'datetime',
+            'paid_at' => 'datetime',
             'proof_media_paths' => 'array',
             'buyer_mode' => BuyerMode::class,
             'artist_booking_status' => ArtistBookingStatus::class,

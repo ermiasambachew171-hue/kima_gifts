@@ -4,11 +4,13 @@ namespace App\Filament\Resources;
 
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Filament\Actions\OrderQuickActions;
 use App\Filament\Actions\OrderWorkflowActions;
 use App\Filament\Resources\OrderResource\Pages;
 use App\Filament\Resources\OrderResource\RelationManagers\HistoriesRelationManager;
 use App\Models\Order;
 use BackedEnum;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
@@ -68,7 +70,10 @@ class OrderResource extends Resource
                     TextInput::make('delivery_person_phone')->tel(),
                     Select::make('status')->options(self::statusOptions())->disabled()->dehydrated(false),
                     Select::make('payment_status')->options(self::paymentOptions())->disabled()->dehydrated(false)
-                        ->helperText('Read-only: changed only by independently verified Chapa payment or refund processing.'),
+                        ->helperText('Read-only here: use the manual-confirmation quick action or independently verified Chapa/refund processing.'),
+                    TextInput::make('payment_gateway')->disabled()->dehydrated(false),
+                    TextInput::make('payment_reference')->disabled()->dehydrated(false),
+                    TextInput::make('paid_at')->disabled()->dehydrated(false),
                     Select::make('currency')->options(['ETB' => 'ETB', 'USD' => 'USD'])->disabled()->dehydrated(false),
                     TextInput::make('total_amount')->numeric()->disabled()->dehydrated(false),
                     TextInput::make('chapa_tx_ref')->disabled()->dehydrated(false),
@@ -105,6 +110,8 @@ class OrderResource extends Resource
                     TextEntry::make('artist_service'),
                     TextEntry::make('assignedStaff.name'), TextEntry::make('delivery_person_name'),
                     TextEntry::make('delivery_person_phone'), TextEntry::make('payment_status')->badge(),
+                    TextEntry::make('payment_gateway')->badge(), TextEntry::make('payment_reference'),
+                    TextEntry::make('paid_at')->dateTime('M d, Y · H:i'),
                     TextEntry::make('currency'), TextEntry::make('total_amount')->formatStateUsing(fn ($state, Order $record): string => $record->currency.' '.number_format((float) $state, 2)),
                     TextEntry::make('chapa_tx_ref'), TextEntry::make('chapa_reference'),
                 ]),
@@ -132,6 +139,7 @@ class OrderResource extends Resource
             TextColumn::make('delivery_date')->date('M d, Y')->sortable(),
             TextColumn::make('total_amount')->formatStateUsing(fn ($state, Order $record): string => $record->currency.' '.number_format((float) $state, 2))->sortable(),
             TextColumn::make('payment_status')->badge()->formatStateUsing(fn ($state): string => self::paymentLabel($state))->color(fn ($state): string => self::paymentColor($state)),
+            TextColumn::make('payment_gateway')->badge()->toggleable(),
             TextColumn::make('status')->badge()->formatStateUsing(fn ($state): string => self::statusLabel($state))->color(fn ($state): string => self::statusColor($state)),
             TextColumn::make('artist_booking_status')->badge()->toggleable(),
             TextColumn::make('created_at')->dateTime('M d, Y')->sortable()->toggleable(),
@@ -141,8 +149,15 @@ class OrderResource extends Resource
             SelectFilter::make('currency')->options(['ETB' => 'ETB', 'USD' => 'USD']),
             SelectFilter::make('artist_booking_status')->options(['not_required' => 'Not required', 'pending' => 'Pending', 'confirmed' => 'Confirmed', 'declined' => 'Declined']),
         ])->defaultSort('created_at', 'desc')->recordActions([
-            ViewAction::make(), EditAction::make(),
-            OrderWorkflowActions::advanceStage(), OrderWorkflowActions::uploadProof(),
+            ActionGroup::make([
+                ViewAction::make(),
+                EditAction::make(),
+                OrderQuickActions::confirmManualPayment(),
+                OrderWorkflowActions::advanceStage(),
+                OrderQuickActions::assignDelivery(),
+                OrderQuickActions::updateArtistBooking(),
+                OrderWorkflowActions::uploadProof(),
+            ])->label('Quick actions')->icon('heroicon-o-bolt')->color('gray'),
         ]);
     }
 
