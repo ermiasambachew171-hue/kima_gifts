@@ -18,7 +18,7 @@ vi.mock('gsap', () => ({
 vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
 
 import Checkout from '../../resources/js/Pages/Checkout.vue';
-import { demoAddons, demoArtists, demoCategories, demoPackages, demoProducts } from '../../resources/js/Data/demo';
+import { demoAddons, demoArtists, demoCategories, demoOccasions, demoPackages, demoProducts } from '../../resources/js/Data/demo';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
 
@@ -60,7 +60,7 @@ beforeEach(() => {
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true })) });
     setPageProps({
         currency: 'ETB', categories: demoCategories, products: demoProducts,
-        packages: demoPackages, addons: demoAddons, artists: demoArtists,
+        packages: demoPackages, addons: demoAddons, artists: demoArtists, occasions: demoOccasions,
     });
     const shop = useShop();
     shop.clearCart();
@@ -168,7 +168,7 @@ describe('production checkout server quotes', () => {
         const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
         const previouslyConfiguredDate = new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10);
         shop.state.config = {
-            packageSlug: 'vip-surprise', addonIds: [1, 3], artistId: 1,
+            packageSlug: 'vip-surprise', occasionSlug: 'wedding', addonIds: [1, 3], artistId: 1,
             artistService: 'Live Song Performance', deliveryDate: previouslyConfiguredDate,
         };
         sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
@@ -185,6 +185,7 @@ describe('production checkout server quotes', () => {
         expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!)).not.toHaveProperty('agree');
         const summary = host.querySelector('aside')!.textContent!;
         expect(summary).toContain('VIP Surprise');
+        expect(summary).toContain('Wedding collection');
         expect(summary).toContain('Teddy Afa');
         expect(summary).toContain('Live Song Performance');
         expect(summary).toContain('Handwritten Greeting Card');
@@ -196,7 +197,7 @@ describe('production checkout server quotes', () => {
         expect(summary).toContain('A restored message with every detail.');
         expect(summary).toContain('Send anonymously');
         expect(deferredQuotes[0]!.body).toMatchObject({
-            package_slug: 'vip-surprise', addon_ids: [1, 3], artist_id: 1,
+            package_slug: 'vip-surprise', occasion_slug: 'wedding', addon_ids: [1, 3], artist_id: 1,
             artist_service: 'Live Song Performance', delivery: { date: deliveryDate },
         });
 
@@ -246,7 +247,7 @@ describe('production checkout server quotes', () => {
         const shop = useShop();
         const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
         shop.state.config = {
-            packageSlug: 'vip-surprise', addonIds: [1, 3], artistId: 1,
+            packageSlug: 'vip-surprise', occasionSlug: 'wedding', addonIds: [1, 3], artistId: 1,
             artistService: 'Live Song Performance', deliveryDate,
         };
         await mountCheckout();
@@ -265,7 +266,7 @@ describe('production checkout server quotes', () => {
         expect(shop.state.config.addonIds).toEqual([3]);
         await remove('Remove package and dependent artist and add-ons');
         expect(shop.state.config).toEqual({
-            packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate,
+            packageSlug: null, occasionSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate,
         });
         expect(shop.selectionCount.value).toBe(0);
         expect(aside().textContent).toContain('Your bag is empty');
@@ -310,7 +311,7 @@ describe('production checkout server quotes', () => {
         const shop = useShop();
         const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
         shop.state.config = {
-            packageSlug: 'vip-surprise', addonIds: [1], artistId: 1,
+            packageSlug: 'vip-surprise', occasionSlug: null, addonIds: [1], artistId: 1,
             artistService: 'Live Song Performance', deliveryDate,
         };
         sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({

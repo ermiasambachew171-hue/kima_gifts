@@ -17,6 +17,7 @@ const pages = [
     ['/products', 'Catalog', 'thoughtful gifts'],
     ['/products/red-rose-gift-box', 'ProductDetail', 'Red Rose Gift Box'],
     ['/surprise-packages', 'SurprisePackages', 'Create a surprise'],
+    ['/occasions/wedding', 'OccasionDetail', 'Wedding gifts'],
     ['/artists', 'Artists', 'Meet Our Artists'],
     ['/artists/teddy-afa', 'ArtistDetail', 'Teddy Afa'],
     ['/moments', 'Moments', 'Captured Moments'],
@@ -55,6 +56,7 @@ describe('storefront page runtime smoke tests', () => {
         ['/gifts', 'thoughtful gifts'],
         ['/gifts/red-rose-gift-box', 'Red Rose Gift Box'],
         ['/captured-moments', 'Captured Moments'],
+        ['/occasions/wedding', 'Wedding gifts'],
         ['/track?order=KG-DEMO-1001&demo=1', 'Track Your Surprise'],
     ] as const)('resolves the preview alias %s', async (path, expectedText) => {
         window.history.pushState({}, '', path);

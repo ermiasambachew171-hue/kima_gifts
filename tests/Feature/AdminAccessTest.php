@@ -52,6 +52,7 @@ class AdminAccessTest extends TestCase
         $this->actingAs($user)->get('/admin/orders')->assertOk();
         $this->actingAs($user)->get('/admin/reports')->assertOk();
         $this->actingAs($user)->get('/admin/products')->assertForbidden();
+        $this->actingAs($user)->get('/admin/occasions')->assertForbidden();
         $this->actingAs($user)->get('/admin/shield/roles')->assertForbidden();
     }
 
@@ -61,6 +62,7 @@ class AdminAccessTest extends TestCase
         $user->assignRole('catalog_artist_manager');
 
         $this->actingAs($user)->get('/admin/products')->assertOk();
+        $this->actingAs($user)->get('/admin/occasions')->assertOk();
         $this->actingAs($user)->get('/admin/artists')->assertOk();
         $this->actingAs($user)->get('/admin/orders')->assertForbidden();
         $this->actingAs($user)->get('/admin/reports')->assertForbidden();

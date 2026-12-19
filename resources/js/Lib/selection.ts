@@ -1,5 +1,42 @@
 import type { Addon, Artist, CartConfig, SurprisePackage } from '@/Types';
 
+interface PackageCatalog {
+    packages: SurprisePackage[];
+    addons: Addon[];
+    artists: Artist[];
+}
+
+/**
+ * Switch package context without touching gifts, delivery details, or checkout
+ * drafts. Compatible services survive; services outside the destination
+ * catalog or package tier are removed. The server still validates every quote.
+ */
+export function applyPackageSelection(
+    config: CartConfig,
+    slug: string | null,
+    occasionSlug: string | null,
+    catalog: PackageCatalog,
+): boolean {
+    const selected = catalog.packages.find((item) => item.slug === slug);
+    if (slug && !selected) return false;
+
+    config.packageSlug = slug;
+    config.occasionSlug = slug ? occasionSlug : null;
+    config.addonIds = config.addonIds.filter((id) => catalog.addons.some((addon) => (
+        addon.id === id && selected && addon.applicableTiers.includes(selected.tier)
+    )));
+
+    const artist = catalog.artists.find((item) => item.id === config.artistId);
+    if (!selected?.requiresArtist || !artist) {
+        config.artistId = null;
+        config.artistService = null;
+    } else if (!artist.services.includes(config.artistService ?? '')) {
+        config.artistService = artist.services[0] ?? null;
+    }
+
+    return true;
+}
+
 /**
  * Fast client-side guidance only. OrderPricing remains authoritative for
  * catalog availability, prices, stock, artist availability, and final totals.

@@ -13,7 +13,7 @@ import { usePageTitle } from '@/Composables/usePageTitle';
 import { CHECKOUT_DRAFT_KEY, useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
 import { selectionConfigurationError } from '@/Lib/selection';
-import { addons, artists, packages, products, pageProps } from '@/Lib/data';
+import { addons, artists, occasionCollections, packages, products, pageProps } from '@/Lib/data';
 import { navigate, previewMode } from '@/Lib/environment';
 import type { CartItem, CartTotals, Currency } from '@/Types';
 
@@ -105,7 +105,9 @@ const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
 const saveRecipient = ref(true);
 const phoneValidity = reactive({ buyer: false, recipient: false, alternate: true });
 const draft = readCheckoutDraft();
+const selectedOccasion = computed(() => occasionCollections().find((occasion) => occasion.slug === state.config.occasionSlug));
 const form = reactive<CheckoutForm>({ ...emptyCheckoutForm(initialBuyerMode, state.config.deliveryDate), ...draft, agree: false });
+if (!draft.occasion && selectedOccasion.value) form.occasion = selectedOccasion.value.name;
 watch(() => form, (current) => {
     const value: Record<string, unknown> = { ...current };
     delete value.agree;
@@ -129,6 +131,7 @@ const quoteKey = computed(() => JSON.stringify({
     currency: state.currency,
     items: state.items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, options: item.selectedOptions })),
     package_slug: state.config.packageSlug,
+    occasion_slug: state.config.occasionSlug,
     addon_ids: state.config.addonIds,
     artist_id: state.config.artistId,
     artist_service: state.config.artistService,
@@ -292,7 +295,8 @@ function payload() {
         delivery: { city: form.deliveryCity, sub_city: form.subCity, address: form.address, landmark: form.landmark, date: form.deliveryDate, time_window: form.deliveryTimeWindow, instructions: form.deliveryInstructions },
         gift_message: form.giftMessage, occasion: form.occasion, is_anonymous: form.isAnonymous,
         items: state.items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, options: item.selectedOptions })),
-        package_slug: state.config.packageSlug, addon_ids: state.config.addonIds, artist_id: state.config.artistId, artist_service: state.config.artistService,
+        package_slug: state.config.packageSlug, occasion_slug: state.config.occasionSlug,
+        addon_ids: state.config.addonIds, artist_id: state.config.artistId, artist_service: state.config.artistService,
     };
 }
 function handleBagCleared(): void {
@@ -422,6 +426,7 @@ async function submitOrder(): Promise<void> {
                         <section v-if="selectedPackage" class="rounded-xl border border-gold/25 bg-gold/5 p-3" aria-labelledby="checkout-package-heading">
                             <div class="flex items-start justify-between gap-3"><div class="min-w-0 flex-1"><p id="checkout-package-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" aria-label="Remove package and dependent artist and add-ons" title="Also removes the dependent artist and add-ons" @click="removePackage">Remove package</button></div></div>
                             <p class="mt-1 text-[10px] leading-4 text-charcoal/50">{{ selectedPackage.tagline }}</p>
+                            <p v-if="selectedOccasion" class="mt-1 text-[10px] font-bold text-gold-dark">{{ selectedOccasion.name }} collection</p>
                             <p class="mt-1 text-[10px] leading-4 text-charcoal/45">Removing the package also removes its dependent artist and add-ons.</p>
                             <ul v-if="selectedPackage.includedServices.length" class="mt-2 grid gap-1 text-[10px] leading-4 text-charcoal/55"><li v-for="service in selectedPackage.includedServices" :key="service">✓ {{ service }}</li></ul>
                         </section>
@@ -434,7 +439,7 @@ async function submitOrder(): Promise<void> {
                         <section v-if="selectedArtist" class="rounded-xl border border-charcoal/10 bg-cream/55 p-3" aria-labelledby="checkout-artist-heading">
                             <div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Artist & requested service</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" :aria-label="`Remove ${selectedArtist.name}`" @click="removeArtist">Remove artist</button></div></div>
                             <dl class="mt-3 space-y-1.5 border-t border-charcoal/10 pt-2 text-[11px] leading-4"><div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Service</dt><dd class="min-w-0 break-words font-semibold text-charcoal/70">{{ state.config.artistService || 'Service to be confirmed' }}</dd></div><div v-if="form.deliveryDate" class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Date</dt><dd class="text-charcoal/70">{{ form.deliveryDate }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div></dl>
-                            <AppLink href="/surprise-packages" class="mt-3 inline-block text-[10px] font-bold text-gold-dark underline underline-offset-4">Change artist, service, or package →</AppLink>
+                            <AppLink :href="selectedOccasion ? `/occasions/${selectedOccasion.slug}` : '/surprise-packages'" class="mt-3 inline-block text-[10px] font-bold text-gold-dark underline underline-offset-4">Change artist, service, or package →</AppLink>
                         </section>
 
                         <section v-if="hasDeliveryDetails" class="rounded-xl border border-charcoal/10 p-3" aria-labelledby="checkout-delivery-heading">

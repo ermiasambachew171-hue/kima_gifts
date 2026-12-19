@@ -39,6 +39,7 @@ class StorefrontApiController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
             'package_slug' => ['nullable', 'string', 'max:190'],
+            'occasion_slug' => ['nullable', 'string', 'max:190'],
             'addon_ids' => ['nullable', 'array', 'max:20'],
             'addon_ids.*' => ['integer', 'distinct'],
             'artist_id' => ['nullable', 'integer'],

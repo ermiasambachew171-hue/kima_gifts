@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Artist;
 use App\Models\Category;
+use App\Models\Occasion;
 use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
@@ -20,6 +21,7 @@ class StorefrontController extends Controller
     {
         return Inertia::render('Home', [
             'categories' => $this->categories(),
+            'occasions' => $this->occasionSummaries(featuredOnly: true),
             'packages' => SurprisePackage::active()->orderBy('price_etb')->get()->map(StorefrontData::package(...))->values(),
             'products' => $this->products()->featured()->latest()->limit(4)->get()->map(StorefrontData::product(...))->values(),
             'artists' => Artist::query()->where('is_featured', true)->with('unavailabilities')->limit(3)->get()->map(StorefrontData::artist(...))->values(),
@@ -49,6 +51,24 @@ class StorefrontController extends Controller
     public function packages(): Response
     {
         return Inertia::render('SurprisePackages', $this->packageData());
+    }
+
+    public function occasion(string $slug): Response
+    {
+        $occasion = Occasion::active()->where('slug', $slug)->firstOrFail();
+        $occasion->load([
+            'products' => fn ($query) => $query->active(),
+            'packages' => fn ($query) => $query->active(),
+            'addons' => fn ($query) => $query->active(),
+            'artists',
+        ]);
+
+        return Inertia::render('OccasionDetail', [
+            'occasion' => StorefrontData::occasionCatalog($occasion),
+            // Full catalogs keep existing bag lines visible on every page.
+            'products' => $this->products()->get()->map(StorefrontData::product(...))->values(),
+            ...$this->packageData(),
+        ]);
     }
 
     public function artists(): Response
@@ -116,6 +136,16 @@ class StorefrontController extends Controller
         return Product::query()->active()->with(['category', 'attributes.options'])->orderByDesc('is_featured')->orderBy('name');
     }
 
+    /** @return array<int, array<string, mixed>> */
+    private function occasionSummaries(bool $featuredOnly = false): array
+    {
+        return Occasion::active()
+            ->with(['packages' => fn ($query) => $query->active()])
+            ->when($featuredOnly, fn (Builder $query): Builder => $query->featured())
+            ->orderBy('sort_order')->orderBy('name')->get()
+            ->map(StorefrontData::occasion(...))->values()->all();
+    }
+
     /** @return array<string, mixed> */
     private function packageData(): array
     {
@@ -123,6 +153,7 @@ class StorefrontController extends Controller
             'packages' => SurprisePackage::active()->orderBy('price_etb')->get()->map(StorefrontData::package(...))->values(),
             'addons' => PackageAddon::active()->orderBy('price_etb')->get()->map(StorefrontData::addon(...))->values(),
             'artists' => Artist::query()->with('unavailabilities')->orderByDesc('is_featured')->orderBy('name')->get()->map(StorefrontData::artist(...))->values(),
+            'occasions' => $this->occasionSummaries(),
         ];
     }
 }

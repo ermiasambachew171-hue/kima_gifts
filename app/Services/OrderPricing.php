@@ -6,6 +6,7 @@ use App\Enums\ArtistBookingStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Artist;
+use App\Models\Occasion;
 use App\Models\Order;
 use App\Models\PackageAddon;
 use App\Models\Product;
@@ -166,6 +167,11 @@ class OrderPricing
         abort_unless(in_array($currency, ['ETB', 'USD'], true), 422, 'Unsupported currency.');
         $itemsData = $data['items'] ?? [];
         $packageSlug = $data['package_slug'] ?? null;
+        $occasionSlug = $data['occasion_slug'] ?? null;
+        $occasion = $occasionSlug ? Occasion::active()->with(['packages', 'artists', 'addons'])->where('slug', $occasionSlug)->first() : null;
+        if ($occasionSlug && ! $occasion) {
+            throw ValidationException::withMessages(['occasion_slug' => 'This occasion collection is no longer available. Review your selection.']);
+        }
 
         if (blank($itemsData) && blank($packageSlug)) {
             throw ValidationException::withMessages(['items' => 'Add a gift or choose a surprise package.']);
@@ -225,9 +231,15 @@ class OrderPricing
         if ($packageSlug && ! $package) {
             throw ValidationException::withMessages(['package_slug' => 'This surprise package is no longer available.']);
         }
+        if ($occasion && $package && ! $occasion->packages->contains('id', $package->id)) {
+            throw ValidationException::withMessages(['package_slug' => 'This package is not part of the selected occasion collection.']);
+        }
         $artist = null;
         if ($data['artist_id'] ?? null) {
             $artist = Artist::query()->when($lock, fn ($query) => $query->lockForUpdate())->find($data['artist_id']);
+            if ($occasion && $artist && ! $occasion->artists->contains('id', $artist->id)) {
+                throw ValidationException::withMessages(['artist_id' => 'This artist is not part of the selected occasion collection.']);
+            }
             if (! $package?->requires_artist || ! $artist?->isAvailableOn($data['delivery']['date'])) {
                 throw ValidationException::withMessages(['artist_id' => 'This artist is not available for the selected package and date.']);
             }
@@ -246,6 +258,9 @@ class OrderPricing
             throw ValidationException::withMessages(['addon_ids' => 'One or more add-ons are no longer available.']);
         }
         foreach ($addons as $addon) {
+            if ($occasion && ! $occasion->addons->contains('id', $addon->id)) {
+                throw ValidationException::withMessages(['addon_ids' => "{$addon->name} is not part of the selected occasion collection."]);
+            }
             if (! $package || ! $addon->appliesTo((string) $package->tier_level)) {
                 throw ValidationException::withMessages(['addon_ids' => "{$addon->name} does not apply to this package."]);
             }

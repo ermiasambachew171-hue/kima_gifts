@@ -5,6 +5,7 @@ const path = window.location.pathname.replace(/\/+$/, '') || '/';
 const route = computed(() => {
     if (path === '/') return 'Home';
     if (path.startsWith('/products/') || path.startsWith('/gifts/')) return 'ProductDetail';
+    if (path.startsWith('/occasions/')) return 'OccasionDetail';
     const routes: Record<string, string> = {
         '/products': 'Catalog', '/gifts': 'Catalog', '/surprise-packages': 'SurprisePackages', '/artists': 'Artists',
         '/moments': 'Moments', '/captured-moments': 'Moments', '/checkout': 'Checkout',

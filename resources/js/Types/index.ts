@@ -9,6 +9,23 @@ export interface Category {
     image: string;
 }
 
+export interface Occasion {
+    id: number;
+    name: string;
+    slug: string;
+    description: string;
+    image?: string | null;
+    featured: boolean;
+    sortOrder: number;
+    packageCount: number;
+    startingPriceEtb?: number | null;
+    startingPriceUsd?: number | null;
+    productIds?: number[];
+    packageIds?: number[];
+    addonIds?: number[];
+    artistIds?: number[];
+}
+
 export interface ProductAttributeOption {
     id: number;
     label: string;
@@ -101,6 +118,7 @@ export interface CartQuoteItem {
 
 export interface CartConfig {
     packageSlug: string | null;
+    occasionSlug: string | null;
     addonIds: number[];
     artistId: number | null;
     artistService: string | null;

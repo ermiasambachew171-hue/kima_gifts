@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useShop } from '@/Stores/useShop';
-import { addons, artists, packages } from '@/Lib/data';
+import { addons, artists, occasionCollections, packages } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
 import { formatMoney } from '@/Lib/pricing';
 import { selectionConfigurationError } from '@/Lib/selection';
@@ -16,6 +16,8 @@ const {
 const selectedPackage = computed(() => packages().find((item) => item.slug === state.config.packageSlug));
 const selectedArtist = computed(() => artists().find((item) => item.id === state.config.artistId));
 const selectedAddons = computed(() => addons().filter((item) => state.config.addonIds.includes(item.id)));
+const selectedOccasion = computed(() => occasionCollections().find((occasion) => occasion.slug === state.config.occasionSlug));
+const reviewHref = computed(() => selectedOccasion.value ? `/occasions/${selectedOccasion.value.slug}` : '/surprise-packages');
 const hasSelection = computed(() => selectionCount.value > 0);
 const configurationError = computed(() => selectionConfigurationError(state.config, selectedPackage.value, selectedArtist.value, selectedAddons.value));
 
@@ -60,7 +62,7 @@ function maximumQuantity(item: CartItem): number {
                             </section>
 
                             <section v-if="selectedPackage" class="rounded-xl border border-gold/25 bg-gold/5 p-4" aria-labelledby="bag-package-heading">
-                                <div class="flex items-start justify-between gap-3"><div class="min-w-0 flex-1"><p id="bag-package-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3></div><span class="text-sm font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span></div>
+                                <div class="flex items-start justify-between gap-3"><div class="min-w-0 flex-1"><p id="bag-package-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3><p v-if="selectedOccasion" class="mt-1 text-[10px] font-bold text-gold-dark">{{ selectedOccasion.name }} collection</p></div><span class="text-sm font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span></div>
                                 <div class="mt-3 flex items-center justify-between gap-3 border-t border-gold/15 pt-2"><p class="text-[10px] leading-4 text-charcoal/45">Removing it also removes dependent artist and add-ons.</p><button type="button" class="shrink-0 text-xs font-bold text-red-700 underline underline-offset-4" aria-label="Remove package and dependent artist and add-ons" @click="removePackage">Remove package</button></div>
                             </section>
 
@@ -80,7 +82,7 @@ function maximumQuantity(item: CartItem): number {
                             <dl class="space-y-2 text-xs text-charcoal/60"><div class="flex justify-between gap-3"><dt>Gifts</dt><dd>{{ formatMoney(subtotal, state.currency) }}</dd></div><div v-if="selectedPackage" class="flex justify-between gap-3"><dt>Package</dt><dd>{{ formatMoney(packageFee, state.currency) }}</dd></div><div v-if="selectedArtist" class="flex justify-between gap-3"><dt>Artist</dt><dd>{{ formatMoney(artistFee, state.currency) }}</dd></div><div v-if="selectedAddons.length" class="flex justify-between gap-3"><dt>Add-ons</dt><dd>{{ formatMoney(addonsFee, state.currency) }}</dd></div><div class="flex justify-between gap-3"><dt>Delivery</dt><dd>{{ formatMoney(deliveryFee, state.currency) }}</dd></div><div class="flex items-end justify-between gap-3 border-t border-charcoal/10 pt-3 text-sm font-bold text-emerald-dark"><dt>Current selection total</dt><dd class="font-display text-xl">{{ formatMoney(total, state.currency) }}</dd></div></dl>
                             <p class="mb-4 mt-2 text-[10px] leading-4 text-charcoal/45">{{ previewMode ? 'Preview estimate · no real charge.' : 'Estimated until the server quote at checkout.' }} Includes every selected gift and service.</p>
                             <ClearBagButton class="mb-4" />
-                            <AppLink :href="configurationError ? '/surprise-packages' : '/checkout'" class="btn-gold w-full" @click="state.cartOpen = false">{{ configurationError ? 'Review selection' : 'Continue to Checkout' }} <span>→</span></AppLink>
+                            <AppLink :href="configurationError ? reviewHref : '/checkout'" class="btn-gold w-full" @click="state.cartOpen = false">{{ configurationError ? 'Review selection' : 'Continue to Checkout' }} <span>→</span></AppLink>
                             <button type="button" class="mt-4 w-full text-center text-xs font-semibold text-charcoal/50 underline underline-offset-4" @click="state.cartOpen = false">Keep shopping</button>
                         </div>
                     </aside>

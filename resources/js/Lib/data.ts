@@ -1,7 +1,7 @@
 import { previewMode } from '@/Lib/environment';
 import { sharedPageProps } from '@/Lib/page';
-import { demoAddons, demoArtists, demoCategories, demoMoments, demoPackages, demoProducts } from '@/Data/demo';
-import type { Addon, Artist, Category, Moment, Product, ProofMedia, SurprisePackage } from '@/Types';
+import { demoAddons, demoArtists, demoCategories, demoMoments, demoOccasions, demoPackages, demoProducts } from '@/Data/demo';
+import type { Addon, Artist, Category, Moment, Occasion, Product, ProofMedia, SurprisePackage } from '@/Types';
 
 interface PageProps {
     currency?: 'ETB' | 'USD';
@@ -16,6 +16,8 @@ interface PageProps {
         artist?: { name: string; service?: string | null; total: number } | null;
     };
     categories?: Category[];
+    occasions?: Occasion[];
+    occasion?: Occasion;
     products?: Product[];
     product?: Product;
     packages?: SurprisePackage[];
@@ -47,6 +49,16 @@ export function pageProps(): PageProps {
 // prop must never silently substitute sample products, prices, or testimonials.
 export function categories(): Category[] {
     return previewMode ? demoCategories : pageProps().categories ?? [];
+}
+
+export function occasionCollections(): Occasion[] {
+    return previewMode ? demoOccasions : pageProps().occasions ?? [];
+}
+
+export function currentOccasion(): Occasion | undefined {
+    if (!previewMode) return pageProps().occasion;
+    const slug = window.location.pathname.split('/').filter(Boolean).pop();
+    return demoOccasions.find((occasion) => occasion.slug === slug);
 }
 
 export function products(): Product[] {

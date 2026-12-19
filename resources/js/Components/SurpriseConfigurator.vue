@@ -8,30 +8,47 @@ import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
 import ClearBagButton from '@/Components/UI/ClearBagButton.vue';
 import { previewMode } from '@/Lib/environment';
 import { formatMoney, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
+import { applyPackageSelection } from '@/Lib/selection';
 import { useShop } from '@/Stores/useShop';
-import type { CartQuoteItem, CartTotals, Currency } from '@/Types';
+import type { Addon, Artist, CartQuoteItem, CartTotals, Currency, Product, SurprisePackage } from '@/Types';
 
 const props = withDefaults(defineProps<{
     quoteItems?: CartQuoteItem[];
     requirePackage?: boolean;
     checkoutAction?: boolean;
     giftPicker?: boolean;
+    catalogProducts?: Product[];
+    catalogPackages?: SurprisePackage[];
+    catalogAddons?: Addon[];
+    catalogArtists?: Artist[];
+    occasionSlug?: string | null;
+    occasionName?: string;
 }>(), {
     quoteItems: undefined,
     requirePackage: false,
     checkoutAction: false,
     giftPicker: true,
+    catalogProducts: undefined,
+    catalogPackages: undefined,
+    catalogAddons: undefined,
+    catalogArtists: undefined,
+    occasionSlug: null,
+    occasionName: '',
 });
 const emit = defineEmits<{ checkout: [] }>();
 
 const { state, selectionCount, subtotal, deliveryFee, addItem, removeItem } = useShop();
+const productCatalog = computed(() => props.catalogProducts ?? products());
+const packageCatalog = computed(() => props.catalogPackages ?? packages());
+const addonCatalog = computed(() => props.catalogAddons ?? addons());
+const artistCatalog = computed(() => props.catalogArtists ?? artists());
 const giftSearch = ref('');
 const giftCategory = ref('all');
 const giftError = ref('');
 const giftNotice = ref('');
 const giftOptions = reactive<Record<number, Record<string, number>>>({});
 const giftQuantities = reactive<Record<number, number>>({});
-const availableProducts = computed(() => products().filter((product) => product.stock > 0));
+const availableProducts = computed(() => productCatalog.value.filter((product) => product.stock > 0));
 const categoryOptions = computed<SelectOption[]>(() => [
     { label: 'All gift categories', value: 'all' },
     ...[...new Set(availableProducts.value.map((product) => product.category))].map((category) => ({ label: category, value: category })),
@@ -49,25 +66,35 @@ const availabilityMessage = ref('');
 let timer: number | undefined;
 let requestVersion = 0;
 
+// Saved lines resolve against the full catalogs so they remain visible and
+// correctly estimated on every page. Only destination options and switching
+// cleanup are curated; a context mismatch blocks quoting and checkout.
 const selectedPackage = computed(() => packages().find((item) => item.slug === state.config.packageSlug) ?? null);
 const selectedArtist = computed(() => artists().find((item) => item.id === state.config.artistId) ?? null);
 const selectedAddons = computed(() => addons().filter((item) => state.config.addonIds.includes(item.id)));
 const availableAddons = computed(() => selectedPackage.value
-    ? addons().filter((item) => item.applicableTiers.includes(selectedPackage.value!.tier))
+    ? addonCatalog.value.filter((item) => item.applicableTiers.includes(selectedPackage.value!.tier))
     : []);
-const availableArtists = computed(() => artists().filter((artist) => artist.available));
+const availableArtists = computed(() => artistCatalog.value.filter((artist) => artist.available));
+const contextMismatch = computed(() => Boolean(
+    (state.config.packageSlug || state.config.artistId || state.config.addonIds.length)
+    && (state.config.occasionSlug ?? null) !== (props.occasionSlug ?? null),
+));
+const contextMessage = computed(() => props.occasionSlug
+    ? `Your saved surprise services are from another collection. Choose a ${props.occasionName || 'occasion'} package below to switch; your gifts and delivery details will stay in the bag.`
+    : 'Your saved surprise services belong to an occasion collection. Choose a package below to switch to the full catalog; your gifts and delivery details will stay in the bag.');
 const minDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const items = computed<CartQuoteItem[]>(() => props.quoteItems ?? state.items.map((item) => ({
     product_id: item.product.id,
     quantity: item.quantity,
     options: item.selectedOptions,
 })));
-const hasSelection = computed(() => items.value.length > 0 || !!selectedPackage.value);
+const hasSelection = computed(() => items.value.length > 0 || !!state.config.packageSlug);
 
 const clientQuote = computed<CartTotals>(() => {
     const giftSubtotal = props.quoteItems
         ? items.value.reduce((sum, item) => {
-            const product = products().find((candidate) => candidate.id === item.product_id);
+            const product = productCatalog.value.find((candidate) => candidate.id === item.product_id);
             if (!product) return sum;
             const unit = productPrice(product, state.currency) + selectedOptionsPrice(product, item.options, state.currency);
             return sum + unit * item.quantity;
@@ -99,7 +126,7 @@ function money(value: number): string {
 }
 
 function defaultOptions(productId: number): Record<string, number> {
-    const product = products().find((item) => item.id === productId);
+    const product = productCatalog.value.find((item) => item.id === productId);
     const options = giftOptions[productId] ?? (giftOptions[productId] = {});
     product?.attributes.forEach((attribute) => {
         if (attribute.required && !options[attribute.id] && attribute.options[0]) options[attribute.id] = attribute.options[0].id;
@@ -108,14 +135,14 @@ function defaultOptions(productId: number): Record<string, number> {
 }
 
 function remainingStock(productId: number): number {
-    const product = products().find((item) => item.id === productId);
+    const product = productCatalog.value.find((item) => item.id === productId);
     if (!product) return 0;
     const inBag = state.items.filter((item) => item.product.id === productId).reduce((sum, item) => sum + item.quantity, 0);
     return Math.max(0, Math.floor(product.stock) - inBag);
 }
 
 function addGift(productId: number): void {
-    const product = products().find((item) => item.id === productId);
+    const product = productCatalog.value.find((item) => item.id === productId);
     if (!product) return;
     giftError.value = '';
     giftNotice.value = '';
@@ -133,13 +160,12 @@ function addGift(productId: number): void {
 }
 
 function selectPackage(slug: string | null): void {
-    state.config.packageSlug = slug;
-    const tier = packages().find((item) => item.slug === slug)?.tier;
-    state.config.addonIds = state.config.addonIds.filter((id) => addons().some((addon) => addon.id === id && addon.applicableTiers.includes(tier!)));
-    if (!packages().find((item) => item.slug === slug)?.requiresArtist) {
-        state.config.artistId = null;
-        state.config.artistService = null;
-    }
+    const applied = applyPackageSelection(state.config, slug, props.occasionSlug ?? null, {
+        packages: packageCatalog.value,
+        addons: addonCatalog.value,
+        artists: artistCatalog.value,
+    });
+    if (!applied) return;
     quoteError.value = '';
 }
 
@@ -151,7 +177,7 @@ function toggleAddon(id: number): void {
 
 function selectArtist(id: number): void {
     state.config.artistId = id;
-    const artist = artists().find((item) => item.id === id);
+    const artist = artistCatalog.value.find((item) => item.id === id);
     if (artist && !artist.services.includes(state.config.artistService ?? '')) {
         state.config.artistService = artist.services[0] ?? null;
     }
@@ -174,6 +200,12 @@ async function refresh(): Promise<void> {
 
     if (!hasSelection.value) {
         availability.value = 'idle';
+        quoting.value = false;
+        return;
+    }
+    if (contextMismatch.value) {
+        availability.value = 'idle';
+        quoteError.value = contextMessage.value;
         quoting.value = false;
         return;
     }
@@ -244,6 +276,7 @@ async function refresh(): Promise<void> {
                 currency: state.currency,
                 items: items.value,
                 package_slug: state.config.packageSlug,
+                occasion_slug: state.config.occasionSlug,
                 addon_ids: state.config.addonIds,
                 artist_id: state.config.artistId,
                 artist_service: state.config.artistService,
@@ -287,7 +320,7 @@ function scheduleRefresh(): void {
 }
 
 watch(
-    () => [state.config.packageSlug, state.config.addonIds, state.config.artistId, state.config.artistService, state.config.deliveryDate, state.currency, props.quoteItems, state.items],
+    () => [state.config.packageSlug, state.config.occasionSlug, state.config.addonIds, state.config.artistId, state.config.artistService, state.config.deliveryDate, state.currency, props.occasionSlug, props.quoteItems, state.items],
     scheduleRefresh,
     { deep: true, immediate: true },
 );
@@ -300,7 +333,9 @@ onBeforeUnmount(() => {
 function validate(): boolean {
     const previousError = quoteError.value;
     quoteError.value = '';
-    if (props.requirePackage && !selectedPackage.value) {
+    if (contextMismatch.value) {
+        quoteError.value = contextMessage.value;
+    } else if (props.requirePackage && !selectedPackage.value) {
         quoteError.value = 'Please choose a surprise package.';
     } else if (selectedPackage.value?.requiresArtist && !selectedArtist.value) {
         quoteError.value = 'Please choose an artist for your surprise.';
@@ -332,11 +367,12 @@ defineExpose({ validate });
 <template>
     <section class="my-8 rounded-2xl border border-charcoal/10 bg-white p-5 sm:p-7" aria-labelledby="surprise-configurator-title" data-reveal>
         <div class="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-            <div><p class="eyebrow">Make it unforgettable</p><h2 id="surprise-configurator-title" class="mt-2 font-display text-3xl text-emerald-dark">Configure the surprise</h2><p class="mt-2 text-sm leading-6 text-charcoal/55">Choose a package, personal extras, an artist, and a date. Your total is recalculated from current server prices.</p></div>
+            <div><p class="eyebrow">{{ occasionName ? `${occasionName} collection` : 'Make it unforgettable' }}</p><h2 id="surprise-configurator-title" class="mt-2 font-display text-3xl text-emerald-dark">{{ occasionName ? `Configure your ${occasionName} surprise` : 'Configure the surprise' }}</h2><p class="mt-2 text-sm leading-6 text-charcoal/55">{{ occasionName ? 'Choose only the packages, extras, and artists curated for this occasion. Your total uses current server prices.' : 'Choose a package, personal extras, an artist, and a date. Your total is recalculated from current server prices.' }}</p></div>
             <span class="shrink-0 rounded-full bg-cream px-3 py-1 text-xs font-bold text-emerald-dark">{{ state.currency }}</span>
         </div>
+        <div v-if="contextMismatch" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4" role="alert"><p class="text-sm font-bold text-emerald-dark">Review your saved services</p><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ contextMessage }}</p><button type="button" class="mt-3 text-xs font-bold text-gold-dark underline underline-offset-4" @click="state.cartOpen = true">Review current bag</button></div>
 
-        <div class="mt-6"><h3 class="field-label">1. Surprise package</h3><div class="grid gap-3 sm:grid-cols-3"><button v-for="item in packages()" :key="item.id" type="button" class="rounded-xl border-2 p-4 text-left transition" :class="state.config.packageSlug === item.slug ? 'border-gold bg-gold/10' : 'border-charcoal/10 hover:border-gold/50'" @click="selectPackage(item.slug)"><span class="text-xs font-bold uppercase tracking-widest text-gold-dark">{{ item.tier }}</span><span class="mt-2 block font-display text-xl text-emerald-dark">{{ item.name }}</span><span class="mt-2 block text-sm font-semibold">{{ formatMoney(state.currency === 'USD' ? item.priceUsd : item.priceEtb, state.currency) }}</span><span class="mt-2 block text-[11px] leading-5 text-charcoal/50">{{ item.tagline }}</span></button></div><button v-if="!requirePackage" type="button" class="mt-3 text-xs font-semibold text-charcoal/55 underline underline-offset-4" @click="selectPackage(null)">Continue with gifts only — no surprise package</button></div>
+        <div class="mt-6"><h3 class="field-label">1. Surprise package</h3><div v-if="packageCatalog.length" class="grid gap-3 sm:grid-cols-3"><button v-for="item in packageCatalog" :key="item.id" type="button" class="rounded-xl border-2 p-4 text-left transition" :class="state.config.packageSlug === item.slug ? 'border-gold bg-gold/10' : 'border-charcoal/10 hover:border-gold/50'" @click="selectPackage(item.slug)"><span class="text-xs font-bold uppercase tracking-widest text-gold-dark">{{ item.tier }}</span><span class="mt-2 block font-display text-xl text-emerald-dark">{{ item.name }}</span><span class="mt-2 block text-sm font-semibold">{{ formatMoney(state.currency === 'USD' ? item.priceUsd : item.priceEtb, state.currency) }}</span><span class="mt-2 block text-[11px] leading-5 text-charcoal/50">{{ item.tagline }}</span></button></div><p v-else class="rounded-xl bg-cream/60 p-4 text-sm text-charcoal/55">No surprise packages are currently curated for this collection. You can still choose a gift only.</p><button v-if="!requirePackage" type="button" class="mt-3 text-xs font-semibold text-charcoal/55 underline underline-offset-4" @click="selectPackage(null)">Continue with gifts only — no surprise package</button></div>
 
         <div v-if="giftPicker" class="mt-7 border-t border-charcoal/10 pt-6"><div class="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><h3 class="field-label mb-0"><Gift class="mr-1 inline h-4 w-4 text-gold-dark" /> 2. Choose individual gifts <span class="font-normal normal-case tracking-normal text-charcoal/40">(optional)</span></h3><p class="mt-1 text-xs leading-5 text-charcoal/50">Add gifts with this package, or combine them with package add-ons below. Each gift and its options appears separately at checkout.</p></div><span class="shrink-0 rounded-full bg-cream px-3 py-1.5 text-xs font-bold text-emerald-dark">{{ state.items.length }} gift line{{ state.items.length === 1 ? '' : 's' }}</span></div>
             <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]"><label><span class="sr-only">Search individual gifts</span><input v-model="giftSearch" type="search" class="field" placeholder="Search gifts, flowers, boxes…" /></label><AppSelect v-model="giftCategory" :options="categoryOptions" :searchable="false" aria-label="Filter gifts by category" /></div>
@@ -358,7 +394,7 @@ defineExpose({ validate });
             <div class="flex items-center justify-between gap-3"><h3 class="font-display text-xl text-emerald-dark">Current selection total</h3><span v-if="quoting" class="text-xs text-charcoal/50" role="status">Updating exact total…</span><span v-else-if="serverQuote" class="text-xs font-semibold text-emerald">Server calculated</span><span v-else class="text-xs font-semibold text-gold-dark">Estimated — server quote required</span></div>
             <p class="mt-1 text-xs leading-5 text-charcoal/50">All selected gifts, package, artist, add-ons, and delivery—not the price of one gift alone.</p>
             <dl class="mt-4 space-y-2 text-sm"><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Gifts</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Package</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Artist</dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Add-ons</dt><dd>{{ money(displayQuote.addonsFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Delivery</dt><dd>{{ money(displayQuote.deliveryFee) }}</dd></div><div class="flex justify-between gap-4 border-t border-charcoal/10 pt-3 text-base font-bold text-emerald-dark"><dt>Selection total</dt><dd>{{ money(displayQuote.total) }}</dd></div></dl>
-            <p v-if="quoteError" class="field-error mt-4" role="alert">{{ quoteError }}</p>
+            <p v-if="quoteError && !contextMismatch" class="field-error mt-4" role="alert">{{ quoteError }}</p>
             <button v-if="checkoutAction" type="button" class="btn-gold mt-5 w-full" :disabled="quoting || availability === 'checking'" @click="continueCheckout">Continue to Checkout →</button>
             <ClearBagButton v-if="selectionCount" class="mt-4" />
             <slot />

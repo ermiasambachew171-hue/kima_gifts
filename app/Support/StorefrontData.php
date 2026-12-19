@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Artist;
 use App\Models\Category;
+use App\Models\Occasion;
 use App\Models\Order;
 use App\Models\PackageAddon;
 use App\Models\Product;
@@ -23,6 +24,38 @@ class StorefrontData
             'slug' => $category->slug,
             'description' => $category->description,
             'image' => Media::url($category->image_path),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public static function occasion(Occasion $occasion): array
+    {
+        $packages = $occasion->relationLoaded('packages')
+            ? $occasion->packages->where('is_active', true)->values()
+            : collect();
+
+        return [
+            'id' => $occasion->id,
+            'name' => $occasion->name,
+            'slug' => $occasion->slug,
+            'description' => $occasion->description,
+            'image' => Media::url($occasion->image_path),
+            'featured' => (bool) $occasion->is_featured,
+            'sortOrder' => (int) $occasion->sort_order,
+            'packageCount' => $packages->count(),
+            'startingPriceEtb' => $packages->isNotEmpty() ? (float) $packages->min('price_etb') : null,
+            'startingPriceUsd' => $packages->isNotEmpty() ? (float) $packages->min('price_usd') : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public static function occasionCatalog(Occasion $occasion): array
+    {
+        return self::occasion($occasion) + [
+            'productIds' => $occasion->products->modelKeys(),
+            'packageIds' => $occasion->packages->modelKeys(),
+            'addonIds' => $occasion->addons->modelKeys(),
+            'artistIds' => $occasion->artists->modelKeys(),
         ];
     }
 

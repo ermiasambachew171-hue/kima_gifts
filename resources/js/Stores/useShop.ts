@@ -28,7 +28,7 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 
 function emptySurpriseConfig(): CartConfig {
-    return { packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate: null };
+    return { packageSlug: null, occasionSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate: null };
 }
 
 function validStoredDate(value: unknown): value is string {
@@ -47,6 +47,7 @@ function readSurpriseConfig(): CartConfig {
 
     return {
         packageSlug: validText(stored.packageSlug) ? stored.packageSlug : null,
+        occasionSlug: validText(stored.occasionSlug) ? stored.occasionSlug : null,
         addonIds: Array.isArray(stored.addonIds) ? [...new Set(stored.addonIds.filter(validId))].slice(0, 20) : [],
         artistId: validId(stored.artistId) ? stored.artistId : null,
         artistService: validText(stored.artistService) ? stored.artistService : null,
@@ -140,6 +141,7 @@ export function useShop() {
 
     function removePackage() {
         state.config.packageSlug = null;
+        state.config.occasionSlug = null;
         state.config.addonIds = [];
         state.config.artistId = null;
         state.config.artistService = null;

@@ -8,7 +8,7 @@ import StarRating from '@/Components/UI/StarRating.vue';
 import FormField from '@/Components/UI/FormField.vue';
 import AppSelect from '@/Components/UI/AppSelect.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
-import { artists, categories, moments, packages, products } from '@/Lib/data';
+import { artists, categories, moments, occasionCollections, packages, products } from '@/Lib/data';
 import { navigate } from '@/Lib/environment';
 import { formatMoney } from '@/Lib/pricing';
 import { useShop } from '@/Stores/useShop';
@@ -23,17 +23,23 @@ const activeArtist = ref(0);
 const activeTestimonial = ref(0);
 const currentArtist = computed(() => featuredArtists.value[activeArtist.value]);
 const currentTestimonial = computed(() => gallery.value[activeTestimonial.value]);
-const occasions = computed(() => [...new Set(products().flatMap((product) => product.occasions))].sort());
-const occasionOptions = computed(() => [{ label: 'Any occasion', value: 'all' }, ...occasions.value.map((value) => ({ label: value, value }))]);
+const occasionOptions = computed(() => [
+    { label: 'Any occasion', value: 'all' },
+    ...occasionCollections().map((occasion) => ({ label: occasion.name, value: occasion.slug })),
+]);
 const categoryOptions = computed(() => [{ label: 'All categories', value: 'all' }, ...categories().map((category) => ({ label: category.name, value: category.slug }))]);
 const quickFinder = reactive({ occasion: 'all', category: 'all', maxPrice: '' });
 
 function findGift(): void {
     const params = new URLSearchParams();
-    if (quickFinder.occasion !== 'all') params.set('occasion', quickFinder.occasion);
     if (quickFinder.category !== 'all') params.set('category', quickFinder.category);
     if (quickFinder.maxPrice) params.set('max_price', quickFinder.maxPrice);
-    navigate(`/gifts${params.size ? `?${params.toString()}` : ''}`);
+    const query = params.size ? `?${params.toString()}` : '';
+    if (quickFinder.occasion !== 'all') {
+        navigate(`/occasions/${encodeURIComponent(quickFinder.occasion)}${query}`);
+        return;
+    }
+    navigate(`/gifts${query}`);
 }
 
 function rotateArtist(direction: number): void {
@@ -63,6 +69,8 @@ function rotateArtist(direction: number): void {
     </section>
 
     <section class="border-y border-charcoal/10 bg-white"><div class="site-container py-7"><form class="grid gap-4 rounded-2xl bg-cream/70 p-4 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end" data-reveal @submit.prevent="findGift"><FormField label="1. Occasion" for="quick-occasion"><AppSelect id="quick-occasion" v-model="quickFinder.occasion" :options="occasionOptions" :searchable="false" /></FormField><FormField label="2. Gift category" for="quick-category"><AppSelect id="quick-category" v-model="quickFinder.category" :options="categoryOptions" /></FormField><FormField :label="`3. Maximum budget (${state.currency})`" for="quick-budget"><input id="quick-budget" v-model="quickFinder.maxPrice" type="number" min="0" step="1" class="field bg-white" placeholder="Any budget" /></FormField><button class="btn-forest min-h-12" type="submit">Find their gift →</button></form></div></section>
+
+    <section id="occasions" class="section-space border-b border-charcoal/10 bg-cream/50"><div class="site-container"><SectionHeader eyebrow="Shop by occasion" title="One collection for the moment" description="Start with gifts, packages, add-ons, and artists curated for the occasion—then keep everything together in one bag." /><div v-if="occasionCollections().length" class="grid gap-5 sm:grid-cols-2 lg:grid-cols-4"><AppLink v-for="occasion in occasionCollections().slice(0, 4)" :key="occasion.id" :href="`/occasions/${occasion.slug}`" class="group overflow-hidden rounded-2xl border border-charcoal/10 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:border-gold/50 hover:shadow-luxury" data-reveal><div class="relative aspect-[4/3] overflow-hidden bg-sand"><img :src="occasion.image || '/images/hero-surprise.jpg'" :alt="`${occasion.name} gifts and surprises`" class="h-full w-full object-cover transition duration-700 group-hover:scale-105" loading="lazy" /><span class="absolute right-3 top-3 rounded-full bg-emerald-deep/90 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-gold">{{ occasion.packageCount }} curated packages</span></div><div class="p-5"><h3 class="font-display text-2xl text-emerald-dark">{{ occasion.name }}</h3><p class="mt-2 line-clamp-2 min-h-10 text-xs leading-5 text-charcoal/55">{{ occasion.description }}</p><p v-if="occasion.packageCount" class="mt-4 text-xs font-bold text-gold-dark">Packages from {{ formatMoney(state.currency === 'USD' ? occasion.startingPriceUsd ?? 0 : occasion.startingPriceEtb ?? 0, state.currency) }}</p><span class="mt-4 inline-block text-xs font-bold text-emerald-dark underline decoration-gold underline-offset-4">Explore gifts & surprises →</span></div></AppLink></div><p v-else class="rounded-xl border border-dashed border-charcoal/20 bg-white p-8 text-center text-sm text-charcoal/55">Curated occasion collections will appear here once published.</p></div></section>
 
     <section class="section-space bg-ivory"><div class="site-container"><SectionHeader eyebrow="Find their perfect gift" title="A little something for every story" description="Thoughtfully selected gifts for life’s biggest moments and smallest reasons to smile." /><div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6"><AppLink v-for="category in categories()" :key="category.id" :href="`/gifts?category=${category.slug}`" class="group text-center" data-reveal><div class="relative mx-auto aspect-square overflow-hidden rounded-full border-4 border-white shadow-md transition duration-500 group-hover:-translate-y-2 group-hover:border-gold/40 group-hover:shadow-luxury"><img :src="category.image" :alt="category.name" class="h-full w-full object-cover transition duration-700 group-hover:scale-110" loading="lazy" /></div><h3 class="mt-4 text-xs font-bold leading-snug text-emerald-dark sm:text-sm">{{ category.name }}</h3><span class="mt-2 inline-block text-[10px] font-semibold uppercase tracking-wider text-gold-dark opacity-0 transition group-hover:opacity-100">Explore →</span></AppLink></div></div></section>
 

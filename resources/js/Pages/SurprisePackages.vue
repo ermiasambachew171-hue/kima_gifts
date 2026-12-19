@@ -2,17 +2,22 @@
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import SurpriseConfigurator from '@/Components/SurpriseConfigurator.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
-import { packages } from '@/Lib/data';
+import { addons, artists, packages } from '@/Lib/data';
 import { navigate } from '@/Lib/environment';
+import { applyPackageSelection } from '@/Lib/selection';
 import { useShop } from '@/Stores/useShop';
 
 usePageTitle('Surprise Packages');
 const { state } = useShop();
+const catalog = { packages: packages(), addons: addons(), artists: artists() };
 const requestedTier = new URLSearchParams(window.location.search).get('tier');
-const requestedPackage = packages().find((item) => item.tier === requestedTier);
-if (requestedPackage) state.config.packageSlug = requestedPackage.slug;
+const requestedPackage = catalog.packages.find((item) => item.tier === requestedTier);
+function useGeneralPackage(slug: string | null): void {
+    applyPackageSelection(state.config, slug, null, catalog);
+}
+if (requestedPackage) useGeneralPackage(requestedPackage.slug);
 else if (!state.config.packageSlug) {
-    state.config.packageSlug = packages().find((item) => item.tier === 'vip')?.slug ?? packages()[0]?.slug ?? null;
+    useGeneralPackage(catalog.packages.find((item) => item.tier === 'vip')?.slug ?? catalog.packages[0]?.slug ?? null);
 }
 
 function continueToCheckout(): void {

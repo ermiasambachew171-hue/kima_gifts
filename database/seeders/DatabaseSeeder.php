@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
             RolePermissionSeeder::class,
             AdminUserSeeder::class,
             CatalogSeeder::class,
+            OccasionSeeder::class,
             ShowcaseSeeder::class,
         ]);
     }

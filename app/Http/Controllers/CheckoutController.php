@@ -5,11 +5,11 @@ namespace App\Http\Controllers;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
 use App\Models\Order;
+use App\Rules\ValidPhoneNumber;
 use App\Services\ChapaService;
 use App\Services\DemoPaymentService;
 use App\Services\OrderPricing;
 use App\Support\OrderAccess;
-use App\Rules\ValidPhoneNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -103,6 +103,7 @@ class CheckoutController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
             'package_slug' => ['nullable', 'string', 'max:190'],
+            'occasion_slug' => ['nullable', 'string', 'max:190'],
             'addon_ids' => ['nullable', 'array', 'max:20'],
             'addon_ids.*' => ['integer', 'distinct'],
             'artist_id' => ['nullable', 'integer'],

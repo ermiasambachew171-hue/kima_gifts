@@ -14,7 +14,7 @@ class RolePermissionSeeder extends Seeder
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         $resources = [
-            'category', 'product', 'surprise_package', 'package_addon', 'artist',
+            'category', 'occasion', 'product', 'surprise_package', 'package_addon', 'artist',
             'order', 'testimonial_showcase', 'customer_feedback', 'user', 'role',
         ];
         $actions = ['view_any', 'view', 'create', 'update', 'delete', 'delete_any', 'restore', 'restore_any', 'force_delete', 'force_delete_any', 'replicate', 'reorder'];
@@ -50,7 +50,7 @@ class RolePermissionSeeder extends Seeder
             'finance_auditor' => array_merge(['view_any_order', 'view_order'], $financialPermissions),
         ];
 
-        foreach (['category', 'product', 'surprise_package', 'package_addon', 'artist'] as $resource) {
+        foreach (['category', 'occasion', 'product', 'surprise_package', 'package_addon', 'artist'] as $resource) {
             foreach ($actions as $action) {
                 $roles['catalog_artist_manager'][] = "{$action}_{$resource}";
             }

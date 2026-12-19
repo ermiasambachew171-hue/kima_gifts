@@ -34,7 +34,7 @@ describe('shared gift and surprise bag', () => {
         const deliveryDate = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
         shop.addItem(demoProducts[5]!, 1, {}); // Cuddly Teddy Bear: ETB 750.
         shop.state.config = {
-            packageSlug: 'vvip-surprise', addonIds: [2, 4], artistId: 1,
+            packageSlug: 'vvip-surprise', occasionSlug: 'wedding', addonIds: [2, 4], artistId: 1,
             artistService: 'Live Song Performance', deliveryDate,
         };
         shop.state.cartOpen = true;
@@ -47,6 +47,7 @@ describe('shared gift and surprise bag', () => {
         expect(shop.selectionCount.value).toBe(5);
         expect(drawer().textContent).toContain('Cuddly Teddy Bear');
         expect(drawer().textContent).toContain('VVIP Surprise');
+        expect(drawer().textContent).toContain('Wedding collection');
         expect(drawer().textContent).toContain('Teddy Afa');
         expect(drawer().textContent).toContain('Reaction Photo & Video');
         expect(drawer().textContent).toContain('Premium Chocolate Box');
@@ -79,7 +80,7 @@ describe('shared gift and surprise bag', () => {
         const artist = demoArtists[0]!;
         const unavailableDate = artist.unavailableDates![0]!;
         const base = {
-            packageSlug: 'standard-surprise', addonIds: [], artistId: artist.id,
+            packageSlug: 'standard-surprise', occasionSlug: null, addonIds: [], artistId: artist.id,
             artistService: artist.services[0]!, deliveryDate: unavailableDate,
         };
         expect(selectionConfigurationError(base, demoPackages[0], artist, demoAddons.slice(0, 0)))

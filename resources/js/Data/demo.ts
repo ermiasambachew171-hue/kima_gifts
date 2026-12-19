@@ -1,4 +1,4 @@
-import type { Addon, Artist, Category, Moment, Product, SurprisePackage } from '@/Types';
+import type { Addon, Artist, Category, Moment, Occasion, Product, SurprisePackage } from '@/Types';
 
 export const demoCategories: Category[] = [
     { id: 1, name: 'Flowers & Bouquets', slug: 'flowers-bouquets', image: '/images/red-rose-bouquet.jpg', description: 'Fresh flowers, arranged by hand.' },
@@ -77,6 +77,33 @@ export const demoArtists: Artist[] = [
     { id: 1, slug: 'teddy-afa', name: 'Teddy Afa', stageName: 'Teddy Afa', role: 'musician', bio: 'Teddy creates warm, unforgettable musical moments with a distinctly Ethiopian spirit. From an intimate birthday song to a full event appearance, every performance is shaped around your person and their story.', avatar: '/images/ethiopian-artist.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 3500, feeUsd: 63, services: ['Live Song Performance', 'Personal Greeting & Gift Handover', 'Full Event Appearance'], available: true, featured: true, unavailableDates: [dateAfter(3)] },
     { id: 2, slug: 'lily-mehret', name: 'Lily Mehret', stageName: 'Lily', role: 'musician', bio: 'Lily brings soulful vocals and genuine warmth to birthdays, anniversaries, and family celebrations. Her personalized greetings make distance feel a little smaller.', avatar: '/images/artist-lily.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 3000, feeUsd: 54, services: ['Live Song Performance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(6)] },
     { id: 3, slug: 'dawit-bekele', name: 'Dawit Bekele', stageName: 'Dawit B.', role: 'comedian', bio: 'Dawit combines quick wit, heartfelt storytelling, and personalized comedy to turn an ordinary gift handover into a story they will retell for years.', avatar: '/images/artist-dawit.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 2500, feeUsd: 45, services: ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(8)] },
+];
+
+export const demoOccasions: Occasion[] = [
+    {
+        id: 1, name: 'Wedding', slug: 'wedding', image: '/images/hero-surprise.jpg', featured: true, sortOrder: 1,
+        description: 'Elegant gifts, coordinated packages, and personal artist moments for the couple and their families.',
+        packageCount: 2, startingPriceEtb: 2500, startingPriceUsd: 45,
+        productIds: [1, 2, 8], packageIds: [2, 3], addonIds: [1, 2, 3], artistIds: [1, 2],
+    },
+    {
+        id: 2, name: 'Holiday', slug: 'holiday', image: '/images/chocolate-gift-box.jpg', featured: true, sortOrder: 2,
+        description: 'Warm, ready-to-share gifts and simpler celebration options for holidays and family gatherings.',
+        packageCount: 2, startingPriceEtb: 500, startingPriceUsd: 9,
+        productIds: [4, 6, 7, 5], packageIds: [1, 2], addonIds: [1, 2, 4], artistIds: [3, 2],
+    },
+    {
+        id: 3, name: 'Birthday', slug: 'birthday', image: '/images/birthday-cake.jpg', featured: true, sortOrder: 3,
+        description: 'Cakes, keepsakes, and artist-assisted surprises for birthdays at every age.',
+        packageCount: 3, startingPriceEtb: 500, startingPriceUsd: 9,
+        productIds: [3, 6, 4, 7], packageIds: [1, 2, 3], addonIds: [1, 2, 3, 4], artistIds: [1, 2, 3],
+    },
+    {
+        id: 4, name: 'Anniversary', slug: 'anniversary', image: '/images/red-rose-bouquet.jpg', featured: true, sortOrder: 4,
+        description: 'Romantic flowers, thoughtful keepsakes, and intimate performances for your shared story.',
+        packageCount: 2, startingPriceEtb: 2500, startingPriceUsd: 45,
+        productIds: [1, 2, 5, 8], packageIds: [2, 3], addonIds: [1, 2, 3], artistIds: [1, 2],
+    },
 ];
 
 export const demoMoments: Moment[] = [
