@@ -21,6 +21,7 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     document.body.innerHTML = '';
     host = document.createElement('div');
     document.body.appendChild(host);

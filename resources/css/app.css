@@ -90,9 +90,13 @@
 }
 
 /* Shared modern form controls */
+:root { --form-control-height: 2.75rem; }
+.field:not(textarea) { min-height: var(--form-control-height); padding-top: .65rem; padding-bottom: .65rem; }
 .app-select {
     --ms-font-size: .875rem;
-    --ms-line-height: 1.25rem;
+    /* Multiselect expects a unitless multiplier in its min-height calc(). */
+    --ms-line-height: 1.25;
+    min-height: var(--form-control-height);
     --ms-bg: #fff;
     --ms-bg-disabled: #f4ecdf;
     --ms-border-color: rgba(13, 59, 46, .16);
@@ -115,9 +119,10 @@
     width: 100%;
     color: #1e2422;
 }
+.app-select .multiselect-wrapper { min-height: calc(var(--form-control-height) - 2px); }
 .app-select .multiselect-single-label,
 .app-select .multiselect-placeholder,
-.app-select .multiselect-search { font-size: .875rem; }
+.app-select .multiselect-search { font-size: .875rem; line-height: 1.25rem; }
 .app-select .multiselect-dropdown,
 .multiselect-dropdown {
     z-index: 130 !important;
@@ -129,7 +134,7 @@
 .app-select .multiselect-clear { color: #b78a20; }
 .app-date-field { width: 100%; }
 .app-date-field .dp--input {
-    min-height: 44px;
+    min-height: var(--form-control-height);
     border: 1px solid rgba(13, 59, 46, .16);
     border-radius: .75rem;
     padding: .65rem .9rem .65rem 2.5rem;
@@ -157,7 +162,7 @@
 }
 .app-phone-field.vue-tel-input {
     width: 100%;
-    min-height: 44px;
+    min-height: var(--form-control-height);
     overflow: visible;
     border: 1px solid rgba(13, 59, 46, .16);
     border-radius: .75rem;
@@ -168,8 +173,8 @@
 .app-phone-field--invalid.vue-tel-input { border-color: rgba(220, 38, 38, .55); }
 .app-phone-field .vti__input {
     min-width: 0;
-    min-height: 42px;
-    padding: .6rem .75rem;
+    min-height: calc(var(--form-control-height) - 2px);
+    padding: .55rem .75rem;
     background: transparent;
     color: #1e2422;
     font-family: 'Plus Jakarta Sans', sans-serif;
@@ -189,7 +194,9 @@
 }
 .app-phone-field .vti__dropdown-item { padding: .55rem .75rem; font-size: .75rem; }
 .app-phone-field .vti__dropdown-item.highlighted { background: #f4ecdf; }
-.checkout-form .field { min-height: 44px; padding-top: .65rem; padding-bottom: .65rem; }
+.summary-detail { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: .5rem; }
+.summary-detail dt { color: rgba(38, 38, 38, .45); }
+.summary-detail dd { min-width: 0; overflow-wrap: anywhere; color: rgba(38, 38, 38, .75); }
 .checkout-form textarea.field { min-height: 76px; }
 
 /* Dark-green brand surfaces */

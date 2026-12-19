@@ -20,7 +20,7 @@ vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
 import Checkout from '../../resources/js/Pages/Checkout.vue';
 import { demoAddons, demoArtists, demoCategories, demoPackages, demoProducts } from '../../resources/js/Data/demo';
 import { setPageProps } from '../../resources/js/Lib/page';
-import { useShop } from '../../resources/js/Stores/useShop';
+import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
 
 interface DeferredQuote {
     body: Record<string, unknown>;
@@ -53,6 +53,7 @@ async function flush(): Promise<void> {
 beforeEach(() => {
     vi.useFakeTimers();
     localStorage.clear();
+    sessionStorage.clear();
     document.body.innerHTML = '';
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -160,6 +161,85 @@ describe('production checkout server quotes', () => {
         expect(host.textContent).toContain('ETB 1,100');
         expect(host.textContent).not.toContain('ETB 1,000');
         expect(host.textContent).not.toContain('Updating exact server total…');
+    });
+
+    it('restores a populated selection and tab draft without restoring consent', async () => {
+        const shop = useShop();
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        const previouslyConfiguredDate = new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10);
+        shop.state.config = {
+            packageSlug: 'vip-surprise', addonIds: [1, 3], artistId: 1,
+            artistService: 'Live Song Performance', deliveryDate: previouslyConfiguredDate,
+        };
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
+            buyerName: 'Restored Buyer', buyerEmail: 'restored@example.com', buyerPhone: '+251911000000',
+            recipientName: 'Restored Recipient', recipientPhone: '+251922000000', alternatePhone: '+251933000000',
+            recipientEmail: 'recipient@example.com', address: '24 Restored Avenue', subCity: 'Bole', landmark: 'Restored Landmark',
+            deliveryDate, deliveryTimeWindow: '14:00 - 16:00', occasion: 'Anniversary', isAnonymous: true,
+            giftMessage: 'A restored message with every detail.', deliveryInstructions: 'Call the recipient on arrival.', agree: true,
+        }));
+
+        await mountCheckout();
+
+        expect(shop.state.config.deliveryDate).toBe(deliveryDate);
+        expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!)).not.toHaveProperty('agree');
+        const summary = host.querySelector('aside')!.textContent!;
+        expect(summary).toContain('VIP Surprise');
+        expect(summary).toContain('Teddy Afa');
+        expect(summary).toContain('Live Song Performance');
+        expect(summary).toContain('Handwritten Greeting Card');
+        expect(summary).toContain('Celebration Decoration');
+        expect(summary).toContain('Restored Recipient');
+        expect(summary).toContain('24 Restored Avenue, Bole, Addis Ababa');
+        expect(summary).toContain('Near Restored Landmark');
+        expect(summary).toContain('Call the recipient on arrival.');
+        expect(summary).toContain('A restored message with every detail.');
+        expect(summary).toContain('Send anonymously');
+        expect(deferredQuotes[0]!.body).toMatchObject({
+            package_slug: 'vip-surprise', addon_ids: [1, 3], artist_id: 1,
+            artist_service: 'Live Song Performance', delivery: { date: deliveryDate },
+        });
+
+        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
+        continueButton.click();
+        await nextTick();
+        const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
+        reviewButton.click();
+        await nextTick();
+        expect(host.textContent).toContain('One last look');
+        const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        expect(consent.checked).toBe(false);
+
+        deferredQuotes[0]!.resolve(jsonResponse({
+            currency: 'ETB', subtotal: 900, package_fee: 2500, artist_fee: 3500,
+            addons_fee: 950, delivery_fee: 100, total: 7950,
+            items: [{ product_id: 4, total: 900 }],
+            addons: [{ id: 1, name: 'Handwritten Greeting Card', unit_price: 150 }, { id: 3, name: 'Celebration Decoration', unit_price: 800 }],
+        }));
+        await flush();
+        expect(host.querySelector('aside')!.textContent).toContain('ETB 150');
+        expect(host.querySelector('aside')!.textContent).toContain('ETB 800');
+        expect(host.querySelector('aside')!.textContent).toContain('ETB 7,950');
+        expect(host.querySelector('aside')!.textContent).toContain('Server-verified total');
+    });
+
+    it('writes personal drafts only to session storage and restores them after remounting', async () => {
+        await mountCheckout();
+        const input = host.querySelector<HTMLInputElement>('#buyer-name')!;
+        input.value = 'Tab Scoped Buyer';
+        input.dispatchEvent(new Event('input'));
+        await flush();
+
+        const stored = JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!) as Record<string, unknown>;
+        expect(stored.buyerName).toBe('Tab Scoped Buyer');
+        expect(stored).not.toHaveProperty('agree');
+        expect(localStorage.getItem(CHECKOUT_DRAFT_KEY)).toBeNull();
+
+        app!.unmount();
+        app = undefined;
+        host.innerHTML = '';
+        await mountCheckout();
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Tab Scoped Buyer');
     });
 
     it('discards a late older-currency response after the buyer mode changes', async () => {

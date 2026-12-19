@@ -8,11 +8,67 @@ import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
 import PhoneField from '@/Components/UI/PhoneField.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
-import { useShop } from '@/Stores/useShop';
+import { CHECKOUT_DRAFT_KEY, useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
 import { addons, artists, packages, products, pageProps } from '@/Lib/data';
 import { navigate, previewMode } from '@/Lib/environment';
 import type { CartItem, CartTotals, Currency } from '@/Types';
+
+interface CheckoutForm {
+    buyerName: string;
+    buyerEmail: string;
+    buyerPhone: string;
+    buyerCountry: string;
+    buyerCity: string;
+    recipientName: string;
+    recipientPhone: string;
+    recipientEmail: string;
+    alternatePhone: string;
+    deliveryCity: string;
+    subCity: string;
+    address: string;
+    landmark: string;
+    deliveryDate: string;
+    deliveryTimeWindow: string;
+    giftMessage: string;
+    deliveryInstructions: string;
+    occasion: string;
+    isAnonymous: boolean;
+    agree: boolean;
+}
+
+type CheckoutDraft = Partial<Omit<CheckoutForm, 'agree'>>;
+const draftStringFields = [
+    'buyerName', 'buyerEmail', 'buyerPhone', 'buyerCountry', 'buyerCity',
+    'recipientName', 'recipientPhone', 'recipientEmail', 'alternatePhone',
+    'deliveryCity', 'subCity', 'address', 'landmark', 'deliveryDate',
+    'deliveryTimeWindow', 'giftMessage', 'deliveryInstructions', 'occasion',
+] as const;
+
+function readCheckoutDraft(): CheckoutDraft {
+    try {
+        const value = JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY) || 'null') as unknown;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+        const record = value as Record<string, unknown>;
+        const draft: CheckoutDraft = {};
+        for (const key of draftStringFields) {
+            if (typeof record[key] === 'string') Object.assign(draft, { [key]: record[key] });
+        }
+        if (typeof record.isAnonymous === 'boolean') draft.isAnonymous = record.isAnonymous;
+        return draft;
+    } catch {
+        return {};
+    }
+}
+
+function emptyCheckoutForm(buyerMode: 'local' | 'diaspora', deliveryDate: string | null): CheckoutForm {
+    return {
+        buyerName: '', buyerEmail: '', buyerPhone: '', buyerCountry: buyerMode === 'local' ? 'Ethiopia' : '', buyerCity: 'Addis Ababa',
+        recipientName: '', recipientPhone: '', recipientEmail: '', alternatePhone: '',
+        deliveryCity: 'Addis Ababa', subCity: 'Bole', address: '', landmark: '', deliveryDate: deliveryDate ?? '', deliveryTimeWindow: '10:00 - 12:00',
+        giftMessage: '', deliveryInstructions: '', occasion: 'Birthday', isAnonymous: false, agree: false,
+    };
+}
 
 usePageTitle('Secure Checkout');
 const page = pageProps();
@@ -45,18 +101,25 @@ const initialBuyerMode: 'local' | 'diaspora' = state.currency === 'USD' ? 'diasp
 const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
 const saveRecipient = ref(true);
 const phoneValidity = reactive({ buyer: false, recipient: false, alternate: true });
-const form = reactive({
-    buyerName: '', buyerEmail: '', buyerPhone: '', buyerCountry: initialBuyerMode === 'local' ? 'Ethiopia' : '', buyerCity: 'Addis Ababa',
-    recipientName: '', recipientPhone: '', recipientEmail: '', alternatePhone: '',
-    deliveryCity: 'Addis Ababa', subCity: 'Bole', address: '', landmark: '', deliveryDate: state.config.deliveryDate ?? '', deliveryTimeWindow: '10:00 - 12:00',
-    giftMessage: '', deliveryInstructions: '', occasion: 'Birthday', isAnonymous: false, agree: false,
-});
+const draft = readCheckoutDraft();
+const form = reactive<CheckoutForm>({ ...emptyCheckoutForm(initialBuyerMode, state.config.deliveryDate), ...draft, agree: false });
+watch(() => form, (current) => {
+    const value: Record<string, unknown> = { ...current };
+    delete value.agree;
+    try {
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(value));
+    } catch {
+        // Checkout remains usable when browser storage is blocked.
+    }
+}, { deep: true, immediate: true });
 watch(() => [form, buyerMode.value, state.currency, state.items, state.config], () => { checkoutKey.value = window.crypto.randomUUID(); }, { deep: true });
 const selectedPackage = computed(() => packages().find((item) => item.slug === state.config.packageSlug));
 const selectedArtist = computed(() => artists().find((item) => item.id === state.config.artistId));
 const selectedAddons = computed(() => addons().filter((item) => state.config.addonIds.includes(item.id)));
+const hasDeliveryDetails = computed(() => Boolean(form.recipientName || form.recipientPhone || form.address || form.landmark || form.deliveryDate || form.giftMessage || form.deliveryInstructions || form.alternatePhone || form.recipientEmail || form.isAnonymous));
 const minDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const hasShippableItems = computed(() => state.items.length > 0 || !!selectedPackage.value);
+watch(() => form.deliveryDate, (date) => { state.config.deliveryDate = date || null; }, { immediate: true });
 const quoteKey = computed(() => JSON.stringify({
     currency: state.currency,
     items: state.items.map((item) => ({ product_id: item.product.id, quantity: item.quantity, options: item.selectedOptions })),
@@ -143,7 +206,6 @@ function scheduleQuote(): void {
 }
 
 watch(quoteKey, scheduleQuote, { immediate: true });
-watch(() => form.deliveryDate, (date) => { state.config.deliveryDate = date || null; });
 onBeforeUnmount(() => {
     quoteVersion++;
     if (quoteTimer) window.clearTimeout(quoteTimer);
@@ -324,9 +386,9 @@ async function submitOrder(): Promise<void> {
                     </div>
                 </div>
 
-                <aside class="rounded-2xl border border-charcoal/10 bg-white p-5 shadow-sm lg:sticky lg:top-28">
+                <aside class="rounded-2xl border border-charcoal/10 bg-white p-5 shadow-sm">
                     <div class="flex items-center justify-between gap-3"><h2 class="font-display text-2xl text-emerald-dark">Your Selection</h2><button type="button" class="text-[11px] font-bold text-gold-dark" @click="toggleCheckoutCurrency">Pay in {{ state.currency === 'ETB' ? 'USD' : 'ETB' }}</button></div>
-                    <div class="mt-4 max-h-[30rem] space-y-4 overflow-y-auto pr-1">
+                    <div class="checkout-summary mt-4 space-y-4">
                         <section v-if="state.items.length" aria-labelledby="checkout-gifts-heading">
                             <h3 id="checkout-gifts-heading" class="mb-2 text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Gifts & options</h3>
                             <div class="space-y-3"><div v-for="(item, index) in state.items" :key="item.key" class="flex gap-3 rounded-xl bg-cream/45 p-3"><div class="relative shrink-0"><img :src="item.product.image" :alt="item.product.name" class="h-16 w-16 rounded-lg object-cover" /><span class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald text-[10px] text-white">{{ item.quantity }}</span></div><div class="min-w-0 flex-1"><p class="text-xs font-bold leading-tight text-emerald-dark">{{ item.product.name }}</p><p class="mt-1 text-[10px] text-charcoal/40">{{ item.product.category }}</p><ul v-if="itemOptions(item).length" class="mt-1.5 space-y-0.5 text-[10px] leading-4 text-gold-dark"><li v-for="option in itemOptions(item)" :key="option">✓ {{ option }}</li></ul></div><span class="text-[11px] font-semibold">{{ formatMoney(itemTotal(index, unitPrice(item) * item.quantity), state.currency) }}</span></div></div>
@@ -343,8 +405,25 @@ async function submitOrder(): Promise<void> {
                             <div class="space-y-2"><div v-for="addon in selectedAddons" :key="addon.id" class="flex items-start justify-between gap-3 rounded-lg border border-charcoal/10 px-3 py-2"><div><p class="text-xs font-bold text-emerald-dark">✓ {{ addon.name }}</p><p class="mt-0.5 text-[10px] leading-4 text-charcoal/45">{{ addon.description }}</p></div><span class="shrink-0 text-[11px] font-bold text-gold-dark">+ {{ formatMoney(addonPrice(addon.id, state.currency === 'USD' ? addon.priceUsd : addon.priceEtb), state.currency) }}</span></div></div>
                         </section>
 
-                        <section v-if="selectedArtist" class="flex items-center gap-3 rounded-xl bg-cream/55 p-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Your artist</p><p class="text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p><p class="mt-0.5 text-[10px] text-charcoal/50">{{ state.config.artistService }}</p></div><span class="text-[11px] font-semibold">{{ formatMoney(artistFee, state.currency) }}</span></section>
-                        <p v-if="!state.items.length && !selectedPackage" class="rounded-lg bg-cream/60 p-4 text-center text-xs text-charcoal/50">Your selected gifts, packages, and add-ons will appear here.</p>
+                        <section v-if="selectedArtist" class="rounded-xl border border-charcoal/10 bg-cream/55 p-3" aria-labelledby="checkout-artist-heading">
+                            <div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Artist & requested service</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><span class="shrink-0 text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span></div>
+                            <dl class="mt-3 space-y-1.5 border-t border-charcoal/10 pt-2 text-[11px] leading-4"><div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Service</dt><dd class="min-w-0 break-words font-semibold text-charcoal/70">{{ state.config.artistService || 'Service to be confirmed' }}</dd></div><div v-if="form.deliveryDate" class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Date</dt><dd class="text-charcoal/70">{{ form.deliveryDate }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div></dl>
+                        </section>
+
+                        <section v-if="hasDeliveryDetails" class="rounded-xl border border-charcoal/10 p-3" aria-labelledby="checkout-delivery-heading">
+                            <h3 id="checkout-delivery-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Delivery & other information</h3>
+                            <dl class="mt-2 space-y-2 text-[11px] leading-[1.45]">
+                                <div v-if="form.recipientName || form.recipientPhone" class="summary-detail"><dt>Recipient</dt><dd>{{ form.recipientName }}<span v-if="form.recipientPhone">{{ form.recipientName ? ' · ' : '' }}{{ form.recipientPhone }}</span></dd></div>
+                                <div v-if="form.address || form.landmark" class="summary-detail"><dt>Address</dt><dd>{{ [form.address, form.subCity, form.deliveryCity].filter(Boolean).join(', ') }}<span v-if="form.landmark" class="mt-0.5 block text-charcoal/45">Near {{ form.landmark }}</span></dd></div>
+                                <div v-if="form.deliveryDate || form.deliveryTimeWindow" class="summary-detail"><dt>When</dt><dd>{{ form.deliveryDate || 'Date not chosen' }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div>
+                                <div v-if="form.occasion || form.isAnonymous" class="summary-detail"><dt>Occasion</dt><dd>{{ form.occasion }}<span v-if="form.isAnonymous"> · Send anonymously</span></dd></div>
+                                <div v-if="form.alternatePhone" class="summary-detail"><dt>Alternate</dt><dd>{{ form.alternatePhone }}</dd></div>
+                                <div v-if="form.recipientEmail" class="summary-detail"><dt>Email</dt><dd class="break-all">{{ form.recipientEmail }}</dd></div>
+                                <div v-if="form.deliveryInstructions" class="summary-detail"><dt>Instructions</dt><dd class="whitespace-pre-wrap">{{ form.deliveryInstructions }}</dd></div>
+                            </dl>
+                            <blockquote v-if="form.giftMessage" class="mt-3 rounded-lg bg-gold/5 p-3 text-[11px] leading-5 text-charcoal/65"><span class="mb-1 block text-[9px] font-bold uppercase tracking-wider text-gold-dark">Gift message</span><p class="whitespace-pre-wrap break-words font-display text-base italic">“{{ form.giftMessage }}”</p></blockquote>
+                        </section>
+                        <p v-if="!state.items.length && !selectedPackage && !selectedArtist && !selectedAddons.length" class="rounded-lg bg-cream/60 p-4 text-center text-xs leading-5 text-charcoal/50">Your selected gifts, packages, artist services, and add-ons will appear here.</p>
                     </div>
 
                     <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span>{{ quoting ? 'Updating exact server total…' : quoteCurrent ? '✓ Server-verified total' : previewMode ? 'Preview estimate' : 'Estimated until server quote arrives' }}</span><span>{{ state.currency }}</span></div>

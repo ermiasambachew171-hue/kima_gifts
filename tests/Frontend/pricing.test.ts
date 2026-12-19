@@ -8,6 +8,7 @@ const rose = demoProducts.find((product) => product.slug === 'red-rose-gift-box'
 
 beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     const shop = useShop();
     shop.clearCart();
     shop.state.cartOpen = false;
