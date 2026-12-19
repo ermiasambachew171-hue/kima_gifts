@@ -97,6 +97,46 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
     }
 
+    public function test_initialization_rejects_a_response_from_another_chapa_mode(): void
+    {
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/live-checkout', 'mode' => 'live'],
+        ])]);
+
+        try {
+            app(ChapaService::class)->initialize($order);
+            $this->fail('A live-mode response was accepted while test mode was configured.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(502, $exception->httpStatus);
+        }
+
+        $this->assertSame('initialization_failed', $order->paymentTransactions()->first()->status);
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
+    public function test_initialized_checkout_is_not_reused_after_the_configured_mode_changes(): void
+    {
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout', 'mode' => 'test'],
+        ])]);
+        app(ChapaService::class)->initialize($order);
+        config()->set('services.chapa.mode', 'live');
+
+        try {
+            app(ChapaService::class)->initialize($order->fresh());
+            $this->fail('A test checkout was reused after switching to live mode.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(409, $exception->httpStatus);
+        }
+
+        $this->assertSame(1, $order->paymentTransactions()->count());
+        Http::assertSentCount(1);
+    }
+
     public function test_verified_payment_is_idempotent_and_advances_only_once(): void
     {
         [$order, $transaction] = $this->createPaymentAttempt();
@@ -247,6 +287,80 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
         $this->assertSame($newer->tx_ref, $order->fresh()->chapa_tx_ref);
         $this->assertNull($order->fresh()->inventory_restocked_at);
+    }
+
+    public function test_late_success_on_an_older_attempt_does_not_replace_the_current_payment_reference(): void
+    {
+        [$order, $older] = $this->createPaymentAttempt();
+        $newer = $order->paymentTransactions()->create([
+            'tx_ref' => 'kima-test-transaction-newer', 'amount' => 2500, 'currency' => 'ETB',
+            'status' => 'paid', 'chapa_reference' => 'CHAPA-NEW', 'mode' => 'test', 'paid_at' => now(),
+        ]);
+        $order->forceFill([
+            'payment_status' => PaymentStatus::Paid,
+            'status' => OrderStatus::PaymentConfirmed,
+            'chapa_tx_ref' => $newer->tx_ref,
+            'chapa_reference' => 'CHAPA-NEW',
+            'inventory_committed_at' => now(),
+        ])->save();
+        $verification = $this->verification($older->tx_ref);
+        $verification['data']['reference'] = 'CHAPA-OLD-LATE';
+        Http::fake(['*' => Http::response($verification)]);
+
+        app(ChapaService::class)->verifyAndRecord($older->tx_ref);
+
+        $this->assertSame('paid', $older->fresh()->status);
+        $this->assertSame('CHAPA-OLD-LATE', $older->fresh()->chapa_reference);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame($newer->tx_ref, $order->fresh()->chapa_tx_ref);
+        $this->assertSame('CHAPA-NEW', $order->fresh()->chapa_reference);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $order->fresh()->status);
+    }
+
+    public function test_verification_rejects_a_tampered_currency(): void
+    {
+        $this->assertVerificationMismatch('currency', 'USD');
+    }
+
+    public function test_verification_rejects_a_tampered_mode(): void
+    {
+        $this->assertVerificationMismatch('mode', 'live');
+    }
+
+    private function assertVerificationMismatch(string $field, string $value): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data'][$field] = $value;
+        Http::fake(['*' => Http::response($verification)]);
+
+        try {
+            app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+            $this->fail("A mismatched {$field} was accepted.");
+        } catch (PaymentException $exception) {
+            $this->assertSame(422, $exception->httpStatus);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    public function test_valid_chapa_secret_signature_is_accepted_and_then_verified(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+        $json = json_encode(['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref], JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256', 'webhook-secret', 'webhook-secret');
+
+        $response = $this->call('POST', '/webhooks/chapa', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_CHAPA_SIGNATURE' => $signature,
+        ], $json);
+
+        $response->assertOk()->assertJson(['received' => true, 'status' => 'paid']);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSentCount(1);
     }
 
     /** @return array{0: Order, 1: PaymentTransaction} */

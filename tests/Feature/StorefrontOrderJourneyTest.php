@@ -6,13 +6,18 @@ use App\Enums\ArtistBookingStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Artist;
+use App\Models\Category;
 use App\Models\Order;
+use App\Models\Product;
 use App\Models\SurprisePackage;
 use App\Services\OrderPricing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class StorefrontOrderJourneyTest extends TestCase
@@ -71,6 +76,46 @@ class StorefrontOrderJourneyTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_checkout_rejects_a_currency_that_does_not_match_the_buyer_mode(): void
+    {
+        $package = $this->createPackage();
+
+        foreach ([['local', 'USD'], ['diaspora', 'ETB']] as [$buyerMode, $currency]) {
+            $payload = $this->payload($package);
+            $payload['buyer_mode'] = $buyerMode;
+            $payload['currency'] = $currency;
+
+            $this->postJson('/api/v1/checkout/chapa/initialize', $payload)
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('currency');
+        }
+
+        $this->assertDatabaseCount('orders', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_diaspora_checkout_uses_usd_prices(): void
+    {
+        $package = $this->createPackage();
+        $payload = $this->payload($package);
+        $payload['buyer_mode'] = 'diaspora';
+        $payload['currency'] = 'USD';
+        $payload['buyer']['country'] = 'United States';
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout', 'mode' => 'test'],
+        ])]);
+
+        $this->postJson('/api/v1/checkout/chapa/initialize', $payload)
+            ->assertCreated()
+            ->assertJson(['currency' => 'USD', 'total' => 12]);
+
+        $this->assertDatabaseHas('orders', [
+            'buyer_mode' => 'diaspora', 'currency' => 'USD',
+            'package_fee' => 10, 'delivery_fee' => 2, 'total_amount' => 12,
+        ]);
+    }
+
     public function test_tracking_requires_valid_credentials_and_omits_private_delivery_fields(): void
     {
         $order = $this->createOrder();
@@ -86,7 +131,60 @@ class StorefrontOrderJourneyTest extends TestCase
             ->assertJsonPath('order.paymentStatus', 'paid')
             ->assertJsonMissingPath('order.address')
             ->assertJsonMissingPath('order.recipientName')
-            ->assertJsonMissingPath('order.giftMessage');
+            ->assertJsonMissingPath('order.recipientPhone')
+            ->assertJsonMissingPath('order.giftMessage')
+            ->assertJsonMissingPath('order.cost_gift_procurement')
+            ->assertJsonMissingPath('order.history.0.internal_note');
+    }
+
+    public function test_tracking_proof_media_uses_authorized_expiring_private_urls(): void
+    {
+        Storage::fake('local');
+        $order = $this->createOrder(OrderStatus::Completed);
+        $paths = ['proof/photo.webp', 'proof/reaction.mp4', 'proof/movie.mov'];
+        foreach ($paths as $index => $path) {
+            Storage::disk('local')->put($path, 'private-media-'.$index);
+        }
+        $order->update(['proof_media_paths' => $paths]);
+        $query = http_build_query(['order_number' => $order->order_number, 'email' => $order->buyer_email]);
+
+        $this->getJson('/api/v1/orders/track?'.http_build_query([
+            'order_number' => $order->order_number, 'email' => 'wrong@example.com',
+        ]))->assertUnprocessable();
+
+        $response = $this->getJson('/api/v1/orders/track?'.$query);
+        $response->assertOk()
+            ->assertJsonPath('order.proofMedia.0.type', 'image')
+            ->assertJsonPath('order.proofMedia.1.type', 'video')
+            ->assertJsonPath('order.proofMedia.2.type', 'video');
+        $media = $response->json('order.proofMedia');
+        foreach ($media as $item) {
+            $this->assertStringContainsString('/orders/'.$order->id.'/media/proof/', $item['url']);
+            $this->assertStringContainsString('signature=', $item['url']);
+            $this->assertStringNotContainsString('/storage/proof/', $item['url']);
+        }
+
+        $download = $this->get($media[0]['url'])->assertOk()
+            ->assertHeader('Content-Type', 'image/webp')
+            ->assertStreamedContent('private-media-0');
+        $cacheControl = $download->baseResponse->headers->get('Cache-Control');
+        $this->assertStringContainsString('private', $cacheControl);
+        $this->assertStringContainsString('max-age=3600', $cacheControl);
+        $this->get('/orders/'.$order->id.'/media/proof/photo.webp')->assertForbidden();
+        $this->get('/storage/proof/photo.webp')->assertForbidden();
+
+        $tampered = str_replace('proof/photo.webp', 'proof/reaction.mp4', $media[0]['url']);
+        $this->assertNotSame($media[0]['url'], $tampered);
+        $this->get($tampered)->assertForbidden();
+
+        Storage::disk('local')->put('proof/not-owned.webp', 'not-owned');
+        $notOwned = URL::temporarySignedRoute('orders.proof-media', now()->addHour(), [
+            'order' => $order->id, 'path' => 'proof/not-owned.webp',
+        ]);
+        $this->get($notOwned)->assertNotFound();
+
+        $this->travel(61)->minutes();
+        $this->get($media[0]['url'])->assertForbidden();
     }
 
     public function test_completed_order_feedback_requires_access_and_persists_detailed_ratings(): void
@@ -128,6 +226,26 @@ class StorefrontOrderJourneyTest extends TestCase
         $this->assertDatabaseCount('customer_feedbacks', 0);
     }
 
+    public function test_artist_quote_requires_a_valid_offered_service(): void
+    {
+        $package = $this->createPackage(true);
+        $artist = Artist::create([
+            'name' => 'Test Artist', 'slug' => 'test-artist', 'role_type' => 'musician',
+            'bio' => 'Test biography', 'participation_fee_etb' => 200, 'participation_fee_usd' => 4,
+            'available_services' => ['Live Song Performance'], 'is_available' => true, 'is_featured' => false,
+        ]);
+
+        foreach ([null, 'Unoffered Service'] as $service) {
+            $this->postJson('/api/v1/cart/calculate', [
+                'currency' => 'ETB', 'items' => [], 'package_slug' => $package->slug,
+                'addon_ids' => [], 'artist_id' => $artist->id, 'artist_service' => $service,
+                'delivery' => ['date' => now()->addDay()->toDateString()],
+            ])->assertUnprocessable()->assertJsonValidationErrors('artist_service');
+        }
+
+        $this->assertDatabaseCount('orders', 0);
+    }
+
     public function test_artist_booking_is_persistent_and_prevents_a_second_order_for_the_same_date(): void
     {
         $package = $this->createPackage(true);
@@ -151,6 +269,53 @@ class StorefrontOrderJourneyTest extends TestCase
         }
 
         $this->assertDatabaseCount('orders', 1);
+    }
+
+    public function test_artist_page_supplies_active_packages_in_price_order(): void
+    {
+        $artist = Artist::create([
+            'name' => 'Test Artist', 'slug' => 'test-artist', 'role_type' => 'musician',
+            'bio' => 'Test biography', 'participation_fee_etb' => 200, 'participation_fee_usd' => 4,
+            'available_services' => ['Live Song Performance'], 'is_available' => true, 'is_featured' => false,
+        ]);
+        foreach ([
+            ['Standard Surprise', 'standard-surprise', 'standard', 900, true],
+            ['VIP Surprise', 'vip-surprise', 'vip', 500, true],
+            ['Hidden VVIP', 'hidden-vvip', 'vvip', 100, false],
+        ] as [$name, $slug, $tier, $price, $active]) {
+            SurprisePackage::create([
+                'name' => $name, 'slug' => $slug, 'tier_level' => $tier,
+                'tagline' => 'A thoughtful surprise', 'description' => 'A thoughtful surprise',
+                'price_etb' => $price, 'price_usd' => 10, 'included_services' => ['Gift wrapping'],
+                'requires_artist' => true, 'is_popular' => false, 'is_active' => $active,
+            ]);
+        }
+
+        $this->get("/artists/{$artist->slug}")->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('ArtistDetail')
+            ->where('artist.slug', $artist->slug)
+            ->has('packages', 2)
+            ->where('packages.0.slug', 'vip-surprise')
+            ->where('packages.1.slug', 'standard-surprise'));
+    }
+
+    public function test_checkout_supplies_only_the_current_active_product_catalog(): void
+    {
+        $category = Category::create(['name' => 'Flowers', 'slug' => 'flowers', 'is_active' => true]);
+        foreach ([['Current Roses', 'current-roses', true], ['Hidden Roses', 'hidden-roses', false]] as [$name, $slug, $active]) {
+            Product::create([
+                'category_id' => $category->id, 'name' => $name, 'slug' => $slug, 'sku' => strtoupper($slug),
+                'short_description' => 'Fresh roses', 'description' => 'Fresh roses',
+                'price_etb' => 1200, 'price_usd' => 20, 'stock_quantity' => 5,
+                'is_active' => $active, 'gallery' => ['/images/red-rose-bouquet.jpg'],
+            ]);
+        }
+
+        $this->get('/checkout')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Checkout')
+            ->has('products', 1)
+            ->where('products.0.name', 'Current Roses')
+            ->where('products.0.stock', 5));
     }
 
     private function createPackage(bool $requiresArtist = false): SurprisePackage

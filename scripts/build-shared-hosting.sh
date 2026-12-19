@@ -36,8 +36,15 @@ zip -r "$archive" \
     .htaccess .env.production.example artisan composer.json composer.lock \
     README.md DEPLOYMENT_YEGARA.md app bootstrap config database public resources routes storage vendor \
     -x 'public/hot' 'public/storage' \
-    'storage/*.log' 'storage/framework/sessions/*' 'storage/framework/views/*' 'storage/framework/cache/*' \
+    'storage/logs/*' 'storage/app/public/*' 'storage/app/private/*' 'storage/framework/sessions/*' \
+    'storage/framework/views/*' 'storage/framework/cache/*' 'storage/framework/testing/*' \
     'bootstrap/cache/config.php' 'bootstrap/cache/routes-*.php' 'bootstrap/cache/events.php' 'bootstrap/cache/filament/*'
+
+# Keep the tracked directory placeholders without packaging runtime files.
+zip -q "$archive" \
+    storage/logs/.gitignore storage/app/public/.gitignore storage/app/private/.gitignore \
+    storage/framework/sessions/.gitignore storage/framework/views/.gitignore \
+    storage/framework/cache/.gitignore storage/framework/testing/.gitignore
 
 echo "Created $archive"
 echo "Runtime PHPUnit, migrations, Chapa, and browser checks are not replaced by this package build."

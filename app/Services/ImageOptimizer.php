@@ -16,8 +16,20 @@ class ImageOptimizer
         int $maxWidth = 1600,
         int $maxHeight = 1600,
         int $quality = 82,
+        string $disk = 'public',
     ): string {
         $mime = $file->getMimeType();
+        $dimensions = @getimagesize($file->getPathname());
+        $maxDimension = (int) config('kima.proof.image_max_dimension', 8000);
+        $maxPixels = (int) config('kima.proof.image_max_pixels', 16000000);
+        if ($dimensions === false || $dimensions[0] < 1 || $dimensions[1] < 1) {
+            throw new InvalidArgumentException('The upload must be a valid JPEG, PNG, or WebP image.');
+        }
+        if ($dimensions[0] > $maxDimension || $dimensions[1] > $maxDimension
+            || $dimensions[0] > intdiv($maxPixels, $dimensions[1])) {
+            throw new InvalidArgumentException("Image dimensions are too large. Maximum: {$maxDimension} × {$maxDimension} and {$maxPixels} pixels.");
+        }
+
         $source = match ($mime) {
             'image/jpeg' => @imagecreatefromjpeg($file->getPathname()),
             'image/png' => @imagecreatefrompng($file->getPathname()),
@@ -57,7 +69,11 @@ class ImageOptimizer
             }
 
             $path = trim($directory, '/').'/'.Str::uuid().'.webp';
-            $stored = Storage::disk('public')->put($path, file_get_contents($temporaryPath), 'public');
+            $contents = file_get_contents($temporaryPath);
+            if ($contents === false) {
+                throw new RuntimeException('The optimized image could not be read.');
+            }
+            $stored = Storage::disk($disk)->put($path, $contents, $disk === 'public' ? 'public' : 'private');
 
             if (! $stored) {
                 throw new RuntimeException('The optimized image could not be stored.');

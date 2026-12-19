@@ -43,27 +43,39 @@ class OrderWorkflow
         ?string $internalNote = null,
         ?int $changedBy = null,
     ): OrderStatusHistory {
-        if ($status !== OrderStatus::Cancelled) {
-            if ($status !== $order->status->next()) {
-                throw ValidationException::withMessages(['status' => 'Orders must advance through each tracking stage in sequence.']);
+        return DB::transaction(function () use ($order, $status, $publicNote, $internalNote, $changedBy): OrderStatusHistory {
+            // Do not trust a stale Livewire/job model: the row lock and this
+            // fresh state are the authority for sequence and terminal checks.
+            $locked = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (in_array($locked->status, [OrderStatus::Completed, OrderStatus::Cancelled], true)) {
+                throw ValidationException::withMessages(['status' => 'A completed or cancelled order cannot be transitioned again.']);
             }
-            if ($order->payment_status !== PaymentStatus::Paid) {
-                throw ValidationException::withMessages(['status' => 'Payment must be verified before fulfillment.']);
+
+            if ($status !== OrderStatus::Cancelled) {
+                if ($status !== $locked->status->next()) {
+                    throw ValidationException::withMessages(['status' => 'Orders must advance through each tracking stage in sequence.']);
+                }
+                if ($locked->payment_status !== PaymentStatus::Paid) {
+                    throw ValidationException::withMessages(['status' => 'Payment must be verified before fulfillment.']);
+                }
             }
-        }
 
-        if ($status === OrderStatus::PaymentConfirmed && ! $order->inventory_committed_at) {
-            app(OrderInventory::class)->commit($order);
-        }
+            if ($status === OrderStatus::PaymentConfirmed && ! $locked->inventory_committed_at) {
+                app(OrderInventory::class)->commit($locked);
+            }
+            if ($status === OrderStatus::Cancelled) {
+                app(OrderInventory::class)->restock($locked);
+            }
 
-        $order->status = $status;
-        $order->save();
+            $locked->status = $status;
+            $locked->save();
 
-        return $order->histories()->create([
-            'status' => $status,
-            'public_note' => $publicNote ?? $status->publicNote(),
-            'internal_note' => $internalNote,
-            'changed_by' => $changedBy,
-        ]);
+            return $locked->histories()->create([
+                'status' => $status,
+                'public_note' => $publicNote ?? $status->publicNote(),
+                'internal_note' => $internalNote,
+                'changed_by' => $changedBy,
+            ]);
+        });
     }
 }

@@ -19,6 +19,7 @@ class StorefrontController extends Controller
     {
         return Inertia::render('Home', [
             'categories' => $this->categories(),
+            'packages' => SurprisePackage::active()->orderBy('price_etb')->get()->map(StorefrontData::package(...))->values(),
             'products' => $this->products()->featured()->latest()->limit(4)->get()->map(StorefrontData::product(...))->values(),
             'artists' => Artist::query()->where('is_featured', true)->with('unavailabilities')->limit(3)->get()->map(StorefrontData::artist(...))->values(),
             'moments' => TestimonialShowcase::query()->approved()->where('is_featured', true)->with('artist')->latest()->limit(3)->get()->map(StorefrontData::moment(...))->values(),
@@ -40,6 +41,7 @@ class StorefrontController extends Controller
         return Inertia::render('ProductDetail', [
             'product' => StorefrontData::product($product),
             'products' => $this->products()->get()->map(StorefrontData::product(...))->values(),
+            ...$this->packageData(),
         ]);
     }
 
@@ -62,6 +64,7 @@ class StorefrontController extends Controller
         return Inertia::render('ArtistDetail', [
             'artist' => StorefrontData::artist($artist),
             'artists' => Artist::query()->with('unavailabilities')->orderBy('name')->get()->map(StorefrontData::artist(...))->values(),
+            'packages' => SurprisePackage::active()->orderBy('price_etb')->get()->map(StorefrontData::package(...))->values(),
         ]);
     }
 
@@ -74,7 +77,10 @@ class StorefrontController extends Controller
 
     public function checkout(): Response
     {
-        return Inertia::render('Checkout', $this->packageData());
+        return Inertia::render('Checkout', [
+            ...$this->packageData(),
+            'products' => $this->products()->get()->map(StorefrontData::product(...))->values(),
+        ]);
     }
 
     public function about(): Response

@@ -35,13 +35,14 @@ class StorefrontApiController extends Controller
         $data = $request->validate([
             'currency' => ['required', 'in:ETB,USD'],
             'items' => ['nullable', 'array', 'max:50'],
-            'items.*.product_id' => ['required', 'integer', 'distinct'],
+            'items.*.product_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
             'package_slug' => ['nullable', 'string', 'max:190'],
             'addon_ids' => ['nullable', 'array', 'max:20'],
             'addon_ids.*' => ['integer', 'distinct'],
             'artist_id' => ['nullable', 'integer'],
+            'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
             'delivery' => ['required_with:artist_id', 'nullable', 'array'],
             'delivery.date' => ['required_with:artist_id', 'nullable', 'date', 'after:today'],
         ]);

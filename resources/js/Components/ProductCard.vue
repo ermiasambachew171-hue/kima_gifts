@@ -9,6 +9,9 @@ const props = defineProps<{ product: Product }>();
 const { state, addItem } = useShop();
 const price = computed(() => productPrice(props.product, state.currency));
 const discount = computed(() => discountPercent(props.product, state.currency));
+const remainingStock = computed(() => Math.max(0, props.product.stock - state.items
+    .filter((item) => item.product.id === props.product.id)
+    .reduce((total, item) => total + item.quantity, 0)));
 </script>
 
 <template>
@@ -17,7 +20,7 @@ const discount = computed(() => discountPercent(props.product, state.currency));
             <img :src="product.image" :alt="product.name" class="h-full w-full object-cover transition duration-700 group-hover:scale-105" loading="lazy" />
             <span v-if="discount" class="absolute left-4 top-4 rounded-full bg-gold px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-dark">-{{ discount }}%</span>
             <span v-if="product.featured" class="absolute right-4 top-4 rounded-full bg-ivory/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-dark">Popular</span>
-            <button class="absolute bottom-4 right-4 flex h-11 w-11 translate-y-3 items-center justify-center rounded-full bg-ivory text-emerald-dark opacity-0 shadow-lg transition duration-300 hover:bg-gold group-hover:translate-y-0 group-hover:opacity-100 focus:translate-y-0 focus:opacity-100" :aria-label="`Quick add ${product.name}`" @click.prevent="addItem(product)">
+            <button v-if="remainingStock > 0" class="absolute bottom-4 right-4 flex h-11 w-11 translate-y-3 items-center justify-center rounded-full bg-ivory text-emerald-dark opacity-0 shadow-lg transition duration-300 hover:bg-gold group-hover:translate-y-0 group-hover:opacity-100 focus:translate-y-0 focus:opacity-100" :aria-label="`Quick add ${product.name}`" @click.prevent="addItem(product)">
                 <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/></svg>
             </button>
         </AppLink>

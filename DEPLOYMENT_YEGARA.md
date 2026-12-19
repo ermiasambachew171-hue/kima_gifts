@@ -40,7 +40,7 @@ When PHP, Composer, Node, and a validated local `.env` are available, create the
 ./scripts/build-shared-hosting.sh
 ```
 
-The script creates `dist/kima-gifts-shared-hosting.zip`. It includes `vendor/` without development packages and the compiled `public/build/`; it excludes `.env`, Node modules, logs, sessions, public symlinks, and stale caches. It does not run PHPUnit, migrations, Chapa, or browser tests.
+The script creates `dist/kima-gifts-shared-hosting.zip`. It includes `vendor/` without development packages and the compiled `public/build/`; it excludes `.env`, Node modules, logs, sessions, uploaded `storage/app/public` and private `storage/app/private` media, public symlinks, and stale caches. It does not run PHPUnit, migrations, Chapa, or browser tests.
 
 ## 3. Upload and choose the document root
 
@@ -137,8 +137,10 @@ Complete these checks on staging first:
 - [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored.
 - [ ] A Chapa **test** payment redirects to Chapa, returns successfully, and is independently verified for reference, amount, currency, and mode.
 - [ ] Repeating checkout or delivering the same webhook does not create another order/payment attempt, decrement stock twice, or duplicate fulfillment history.
+- [ ] Cancelling an order restores committed stock exactly once; completed/cancelled orders cannot be transitioned again, and cancellation alone never marks a payment refunded.
 - [ ] Browser callback fields alone cannot mark an order paid; invalid webhook signatures are rejected before verification.
 - [ ] Tracking rejects wrong credentials, accepts the matching buyer email or phone, and JSON tracking omits exact addresses and internal costs.
+- [ ] Delivery proofs use expiring signed URLs; unsigned/tampered media requests fail, and public showcase copies require explicit recorded consent.
 - [ ] Feedback is accepted only for an authorized completed order.
 - [ ] Order confirmation mail arrives through the configured SMTP sender.
 - [ ] `/.env`, Composer metadata, storage files, and the project CLI bootstrap are not publicly downloadable.
@@ -148,10 +150,11 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 ## 8. Updates and rollback
 
 1. Back up the database and the current project files.
-2. Enable maintenance mode and upload the new release without overwriting the server `.env` or uploaded `storage/app/public` media.
-3. Run `php artisan migrate --force` and rebuild the optimization caches listed above.
-4. Run the staging smoke checks, disable maintenance mode, and monitor `storage/logs/laravel.log`.
-5. Keep the previous release and database backup for rollback. Use backward-compatible migrations; do not use `migrate:fresh` as a deployment or rollback strategy.
+2. Enable maintenance mode and upload the new release without overwriting the server `.env` or uploaded media in `storage/app/public` and `storage/app/private`.
+3. When upgrading from a release that stored proofs publicly, back up and copy `storage/app/public/proof` to `storage/app/private/proof`, preserve the existing `proof/...` database paths, and fix permissions. Do not move catalog or approved-showcase media. Verify signed proof delivery, then remove the old public copies.
+4. Run `php artisan migrate --force` and rebuild the optimization caches listed above.
+5. Run the staging smoke checks, disable maintenance mode, and monitor `storage/logs/laravel.log`.
+6. Keep the previous release and database backup for rollback. Use backward-compatible migrations; do not use `migrate:fresh` as a deployment or rollback strategy.
 
 ## 9. Common issues
 
@@ -160,5 +163,6 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Chapa 401/422:** check that keys and `CHAPA_MODE` belong to the same environment and that webhook secrets match exactly.
 - **Webhook 401:** verify the raw-body/`chapa-signature` configuration; never disable signature verification to make a test pass.
 - **Payment verified but inventory review required:** restock or correct the product, then advance the paid order through the protected workflow; do not create another payment attempt.
-- **Images return 404:** repair the `public/storage` symlink and public-disk permissions.
+- **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
+- **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
 - **Mail fails:** check SMTP credentials and synchronous-queue error logs before retrying customer actions.

@@ -15,6 +15,7 @@ class OrderPricingTest extends TestCase
     use RefreshDatabase;
 
     private Product $product;
+
     private ProductAttribute $attribute;
 
     protected function setUp(): void
@@ -57,6 +58,45 @@ class OrderPricingTest extends TestCase
         app(OrderPricing::class)->quote($this->payload([
             ['product_id' => $this->product->id, 'quantity' => 1, 'options' => [$this->attribute->id => $otherOption->id]],
         ]));
+    }
+
+    public function test_multiple_configurations_of_one_product_use_one_combined_stock_pool(): void
+    {
+        $gold = $this->attribute->options()->first();
+        $silver = $this->attribute->options()->create(['label' => 'Silver', 'extra_price_etb' => 100, 'extra_price_usd' => 2]);
+        $payload = $this->payload([
+            ['product_id' => $this->product->id, 'quantity' => 2, 'options' => [$this->attribute->id => $gold->id]],
+            ['product_id' => $this->product->id, 'quantity' => 3, 'options' => [$this->attribute->id => $silver->id]],
+        ]);
+
+        $this->postJson('/api/v1/cart/calculate', $payload)
+            ->assertOk()->assertJson(['subtotal' => 5700, 'delivery_fee' => 100, 'total' => 5800]);
+
+        $order = app(OrderPricing::class)->place($payload, null);
+
+        $this->assertSame(5700.0, (float) $order->subtotal);
+        $this->assertSame(5800.0, (float) $order->total_amount);
+        $this->assertSame(2, $order->items()->count());
+        $this->assertDatabaseHas('order_items', ['order_id' => $order->id, 'quantity' => 2, 'total_price' => 2400]);
+        $this->assertDatabaseHas('order_items', ['order_id' => $order->id, 'quantity' => 3, 'total_price' => 3300]);
+    }
+
+    public function test_combined_configurations_cannot_exceed_available_stock(): void
+    {
+        $gold = $this->attribute->options()->first();
+        $silver = $this->attribute->options()->create(['label' => 'Silver', 'extra_price_etb' => 100, 'extra_price_usd' => 2]);
+
+        try {
+            app(OrderPricing::class)->quote($this->payload([
+                ['product_id' => $this->product->id, 'quantity' => 6, 'options' => [$this->attribute->id => $gold->id]],
+                ['product_id' => $this->product->id, 'quantity' => 5, 'options' => [$this->attribute->id => $silver->id]],
+            ]));
+            $this->fail('Eleven units were accepted against stock of ten.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('items.0.quantity', $exception->errors());
+        }
+
+        $this->assertDatabaseCount('orders', 0);
     }
 
     public function test_checkout_key_reuses_only_an_identical_order_payload(): void

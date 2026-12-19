@@ -47,6 +47,36 @@ describe('persistent gift bag', () => {
         expect(shop.state.items).toHaveLength(0);
     });
 
+    it('never adds or increments beyond current stock', () => {
+        const shop = useShop();
+        const limited = { ...rose, stock: 2 };
+        expect(shop.addItem(limited, 3)).toBe(2);
+        expect(shop.addItem(limited, 1)).toBe(0);
+        expect(shop.state.items[0]!.quantity).toBe(2);
+        shop.updateQuantity(shop.state.items[0]!.key, 10);
+        expect(shop.state.items[0]!.quantity).toBe(2);
+        expect(shop.addItem({ ...rose, stock: 0 })).toBe(0);
+    });
+
+    it('shares the stock limit across different option configurations', () => {
+        const shop = useShop();
+        const limited = { ...rose, stock: 3 };
+        const attribute = rose.attributes[0]!;
+        const first = { [attribute.id]: attribute.options[0]!.id };
+        const second = { [attribute.id]: attribute.options[1]!.id };
+
+        expect(shop.addItem(limited, 2, first)).toBe(2);
+        expect(shop.addItem(limited, 2, second)).toBe(1);
+        expect(shop.state.items).toHaveLength(2);
+        expect(shop.itemCount.value).toBe(3);
+        expect(shop.addItem(limited, 1, first)).toBe(0);
+
+        shop.updateQuantity(shop.state.items[1]!.key, 3);
+        expect(shop.state.items[1]!.quantity).toBe(1);
+        shop.updateQuantity(shop.state.items[0]!.key, 3);
+        expect(shop.state.items[0]!.quantity).toBe(2);
+    });
+
     it('switches currency without converting client-side prices', () => {
         const shop = useShop();
         shop.toggleCurrency();

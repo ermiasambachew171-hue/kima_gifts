@@ -51,6 +51,19 @@ afterEach(() => {
 });
 
 describe('storefront page runtime smoke tests', () => {
+    it.each([
+        ['/gifts', 'thoughtful gifts'],
+        ['/gifts/red-rose-gift-box', 'Red Rose Gift Box'],
+        ['/captured-moments', 'Captured Moments'],
+        ['/track?order=KG-DEMO-1001&demo=1', 'Track Your Surprise'],
+    ] as const)('resolves the preview alias %s', async (path, expectedText) => {
+        window.history.pushState({}, '', path);
+        app = createApp((await import('../../resources/js/App.vue')).default);
+        app.mount(host);
+        await vi.waitFor(() => expect(host.textContent).toContain(expectedText));
+        expect(host.textContent).not.toContain('We can’t find that page.');
+    });
+
     it.each(pages)('mounts %s without runtime errors', async (path, page, expectedText) => {
         window.history.pushState({}, '', path);
         const component = (await import(`../../resources/js/Pages/${page}.vue`)).default;

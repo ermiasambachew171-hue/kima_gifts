@@ -12,6 +12,8 @@ return [
     ],
     'proof' => [
         'image_max_bytes' => 8 * 1024 * 1024,
+        'image_max_dimension' => 8000,
+        'image_max_pixels' => 16000000,
         'video_max_bytes' => 80 * 1024 * 1024,
     ],
 ];

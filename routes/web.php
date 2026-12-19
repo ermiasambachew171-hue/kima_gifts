@@ -25,6 +25,9 @@ Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.s
 Route::get('/track-order', [OrderTrackingController::class, 'show'])->middleware('throttle:30,1')->name('orders.track');
 Route::get('/track', [OrderTrackingController::class, 'show'])->middleware('throttle:30,1');
 Route::post('/track', [OrderTrackingController::class, 'show'])->middleware('throttle:30,1');
+// Signed URLs are issued only after OrderAccess authorizes the tracking request.
+Route::get('/orders/{order}/media/{path}', [OrderTrackingController::class, 'proofMedia'])
+    ->where('path', '.*')->middleware(['signed', 'throttle:120,1'])->name('orders.proof-media');
 Route::post('/feedback', [CustomerFeedbackController::class, 'store'])->middleware('throttle:6,1')->name('feedback.store');
 Route::get('/payment/chapa/callback', [ChapaPaymentController::class, 'callback'])->name('payment.chapa.callback');
 Route::get('/payment/chapa/return', [ChapaPaymentController::class, 'returnUrl'])->name('payment.chapa.return');

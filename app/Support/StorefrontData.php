@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\SavedRecipient;
 use App\Models\SurprisePackage;
 use App\Models\TestimonialShowcase;
+use Illuminate\Support\Carbon;
 
 class StorefrontData
 {
@@ -121,7 +122,7 @@ class StorefrontData
                 ->whereDate('unavailable_date', '>=', now()->toDateString())
                 ->orderBy('unavailable_date')
                 ->pluck('unavailable_date')
-                ->map(fn ($date): string => \Illuminate\Support\Carbon::parse($date)->toDateString())
+                ->map(fn ($date): string => Carbon::parse($date)->toDateString())
                 ->values()->all(),
         ];
     }
@@ -185,7 +186,14 @@ class StorefrontData
             'artistBookingStatus' => $order->artist_booking_status->value,
             'artistService' => $order->artist_service,
             'proofMedia' => array_values(array_filter(array_map(
-                fn (?string $path): ?string => Media::url($path),
+                function (?string $path) use ($order): ?array {
+                    $url = Media::proofUrl($order, $path);
+
+                    return $url ? [
+                        'url' => $url,
+                        'type' => preg_match('/\.(mp4|mov)(?:$|\?)/i', $path ?? '') ? 'video' : 'image',
+                    ] : null;
+                },
                 $order->proof_media_paths ?? [],
             ))),
             'history' => $order->histories->map(fn ($history): array => [

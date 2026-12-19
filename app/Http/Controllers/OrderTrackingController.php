@@ -7,9 +7,11 @@ use App\Support\OrderAccess;
 use App\Support\StorefrontData;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OrderTrackingController extends Controller
 {
@@ -33,6 +35,28 @@ class OrderTrackingController extends Controller
 
         return response()->json([
             'order' => StorefrontData::trackingOrder($order, false),
+        ]);
+    }
+
+    public function proofMedia(Order $order, string $path): StreamedResponse
+    {
+        $paths = $order->proof_media_paths ?? [];
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $mimeTypes = [
+            'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png',
+            'webp' => 'image/webp', 'mp4' => 'video/mp4', 'mov' => 'video/quicktime',
+        ];
+        abort_unless(is_array($paths) && in_array($path, $paths, true)
+            && str_starts_with($path, 'proof/') && ! str_contains($path, "\0")
+            && ! in_array('..', explode('/', $path), true) && isset($mimeTypes[$extension]), 404);
+
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($path), 404);
+
+        return $disk->response($path, basename($path), [
+            'Content-Type' => $mimeTypes[$extension],
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

@@ -58,7 +58,7 @@ class CheckoutController extends Controller
     /** @return array<string, mixed> */
     private function validatedData(Request $request): array
     {
-        return $request->validate([
+        $data = $request->validate([
             'checkout_key' => ['required', 'uuid'],
             'buyer_mode' => ['required', 'in:local,diaspora'],
             'currency' => ['required', 'in:ETB,USD'],
@@ -86,15 +86,26 @@ class CheckoutController extends Controller
             'occasion' => ['nullable', 'string', 'max:60'],
             'is_anonymous' => ['nullable', 'boolean'],
             'items' => ['nullable', 'array', 'max:50'],
-            'items.*.product_id' => ['required', 'integer', 'distinct'],
+            'items.*.product_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
             'package_slug' => ['nullable', 'string', 'max:190'],
             'addon_ids' => ['nullable', 'array', 'max:20'],
             'addon_ids.*' => ['integer', 'distinct'],
             'artist_id' => ['nullable', 'integer'],
-            'artist_service' => ['nullable', 'string', 'max:190'],
+            'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
         ]);
+
+        $expectedCurrency = $data['buyer_mode'] === 'local' ? 'ETB' : 'USD';
+        if (! hash_equals($expectedCurrency, $data['currency'])) {
+            throw ValidationException::withMessages([
+                'currency' => $data['buyer_mode'] === 'local'
+                    ? 'Local checkout must use ETB.'
+                    : 'Diaspora checkout must use USD.',
+            ]);
+        }
+
+        return $data;
     }
 
     /** @return array<string, mixed> */

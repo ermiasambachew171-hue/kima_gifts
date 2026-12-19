@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
@@ -25,7 +25,14 @@ const loading = ref(false);
 const retrying = ref(false);
 const error = ref(props.errors?.order_number?.[0] ?? props.errors?.email?.[0] ?? props.errors?.phone?.[0] ?? '');
 const feedbackOpen = ref(false);
-const feedbackRating = ref(5);
+const feedbackRatings = reactive({
+    product_quality_rating: 5,
+    gift_presentation_rating: 5,
+    delivery_service_rating: 5,
+    surprise_experience_rating: 5,
+    artist_participation_rating: 5,
+    overall_rating: 5,
+});
 const feedbackText = ref('');
 const feedbackSent = ref(false);
 const demoStage = ref(4);
@@ -85,6 +92,15 @@ const displayOrder = computed<TrackingOrder>(() => serverOrder.value && !preview
     status: statusKeys[currentStage.value]!,
     statusLabel: stages[currentStage.value]!.title,
 });
+type FeedbackRatingKey = keyof typeof feedbackRatings;
+const feedbackFields = computed<Array<{ key: FeedbackRatingKey; label: string }>>(() => [
+    { key: 'product_quality_rating', label: 'Product quality' },
+    { key: 'gift_presentation_rating', label: 'Gift presentation' },
+    { key: 'delivery_service_rating', label: 'Delivery service' },
+    { key: 'surprise_experience_rating', label: 'Surprise experience' },
+    ...(displayOrder.value.artistName ? [{ key: 'artist_participation_rating' as const, label: 'Artist participation' }] : []),
+    { key: 'overall_rating', label: 'Overall experience' },
+]);
 const progress = computed(() => currentStage.value / (stages.length - 1) * 100);
 function stageTime(index: number): string {
     if (previewMode) return index <= demoStage.value ? stages[index]!.time : 'Pending';
@@ -122,9 +138,9 @@ function retryPayment() {
     });
 }
 function sendFeedback() {
-    if (!feedbackText.value.trim()) return;
     if (previewMode) { feedbackSent.value = true; return; }
-    router.post('/feedback', { order_number: displayOrder.value.orderNumber, ...accessFields(), rating: feedbackRating.value, comment: feedbackText.value }, { onSuccess: () => feedbackSent.value = true, onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to send feedback.'; } });
+    const ratings = Object.fromEntries(feedbackFields.value.map((field) => [field.key, feedbackRatings[field.key]]));
+    router.post('/feedback', { order_number: displayOrder.value.orderNumber, ...accessFields(), ...ratings, comment: feedbackText.value }, { onSuccess: () => feedbackSent.value = true, onError: (errors) => { error.value = Object.values(errors)[0] ?? 'Unable to send feedback.'; } });
 }
 </script>
 
@@ -138,9 +154,9 @@ function sendFeedback() {
             <div class="space-y-0"><div v-for="(stage,index) in stages" :key="stage.title" class="relative flex gap-5 pb-7 last:pb-0"><div v-if="index < stages.length - 1" class="absolute bottom-0 left-[19px] top-10 w-px" :class="index < currentStage ? 'bg-gold' : 'bg-charcoal/10'" /><span class="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full" :class="index < currentStage ? 'bg-emerald text-gold' : index === currentStage ? 'bg-gold text-emerald-dark ring-4 ring-gold/15' : 'bg-charcoal/5 text-charcoal/30'"><span v-if="index < currentStage">✓</span><svg v-else class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path :d="stage.icon" /></svg></span><div class="flex-1 pt-1"><div class="flex flex-col justify-between gap-1 sm:flex-row"><h3 class="text-sm font-bold" :class="index <= currentStage ? 'text-emerald-dark' : 'text-charcoal/35'">{{ stage.title }}</h3><span class="text-[11px]" :class="index <= currentStage ? 'text-charcoal/45' : 'text-charcoal/25'">{{ stageTime(index) }}</span></div><p class="mt-1.5 text-xs leading-5" :class="index <= currentStage ? 'text-charcoal/55' : 'text-charcoal/30'">{{ stageDescription(index) }}</p><div v-if="index === 4 && currentStage >= 4 && displayOrder.artistName" class="mt-3 flex items-center gap-3 rounded-xl bg-cream/70 p-3"><img :src="displayOrder.artistAvatar || '/images/ethiopian-artist.jpg'" :alt="displayOrder.artistName" class="h-10 w-10 rounded-full object-cover" /><div><p class="text-xs font-bold text-emerald-dark">{{ displayOrder.artistName }} · Artist assigned</p><p class="text-[10px] text-charcoal/45">{{ displayOrder.artistService || displayOrder.package }}</p></div><span class="ml-auto text-lg text-emerald">✓</span></div></div></div></div>
         </div>
         <div class="mt-6 grid gap-6 md:grid-cols-2"><div class="rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-xl text-emerald-dark">Delivery details</h3><div class="mt-4 space-y-3 text-xs leading-5 text-charcoal/55"><p><strong class="text-charcoal/75">Recipient:</strong> {{ displayOrder.recipientName }}</p><p><strong class="text-charcoal/75">Address:</strong> {{ displayOrder.address }}, {{ displayOrder.subCity }}<br />{{ displayOrder.deliveryCity }}<span v-if="displayOrder.landmark"><br />Near {{ displayOrder.landmark }}</span></p><p v-if="displayOrder.giftMessage"><strong class="text-charcoal/75">Gift message:</strong> <span class="font-display text-base italic">“{{ displayOrder.giftMessage }}”</span></p></div></div><div class="rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-xl text-emerald-dark">Need a hand?</h3><p class="mt-3 text-xs leading-6 text-charcoal/55">Our care team can help with delivery coordination or answer questions about your surprise.</p><a href="https://wa.me/251911234567" target="_blank" rel="noopener" class="btn-forest mt-5 w-full text-xs">Chat on WhatsApp</a><AppLink href="/contact" class="mt-3 block text-center text-xs font-semibold text-gold-dark underline underline-offset-4">Contact customer care</AppLink></div></div>
-        <div v-if="displayOrder.proofMedia.length" class="mt-6 rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-2xl text-emerald-dark">Proof of their smile</h3><div class="mt-4 grid gap-4 sm:grid-cols-2"><img v-for="media in displayOrder.proofMedia" :key="media" :src="media" alt="Delivery proof for this Kima order" class="aspect-video w-full rounded-xl object-cover" /></div></div>
+        <div v-if="displayOrder.proofMedia.length" class="mt-6 rounded-2xl border border-charcoal/10 bg-white p-6"><h3 class="font-display text-2xl text-emerald-dark">Proof of their smile</h3><div class="mt-4 grid gap-4 sm:grid-cols-2"><template v-for="media in displayOrder.proofMedia" :key="media.url"><video v-if="media.type === 'video'" :src="media.url" controls preload="metadata" class="aspect-video w-full rounded-xl bg-emerald-deep object-contain">Your browser does not support delivery proof video.</video><img v-else :src="media.url" alt="Delivery proof for this Kima order" class="aspect-video w-full rounded-xl object-cover" /></template></div></div>
         <div v-if="currentStage === 6" class="mt-6 rounded-2xl bg-emerald-dark p-7 text-center text-ivory"><h3 class="font-display text-3xl">How did we do?</h3><p class="mt-2 text-sm text-ivory/60">Your feedback helps us make every moment better.</p><button class="btn-gold mt-5" @click="feedbackOpen = true; feedbackSent = false">Share Your Experience</button></div>
     </div></section>
     <section v-else class="section-space bg-ivory"><div class="site-container grid max-w-4xl gap-6 md:grid-cols-3"><div v-for="item in [{title:'Private & secure',text:'Verify with your order number and checkout email or phone.'},{title:'Real-time updates',text:'Follow preparation, artist coordination, and delivery.'},{title:'Proof of the moment',text:'Photos and videos appear after your surprise is complete.'}]" :key="item.title" class="rounded-2xl border border-charcoal/10 bg-white p-6 text-center"><span class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gold/15 text-xl text-gold-dark">✓</span><h2 class="mt-4 font-display text-xl text-emerald-dark">{{ item.title }}</h2><p class="mt-2 text-xs leading-6 text-charcoal/50">{{ item.text }}</p></div></div></section>
-    <AppModal :open="feedbackOpen" title="Share your Kima experience" @close="feedbackOpen = false"><div v-if="!feedbackSent" class="text-center"><p class="text-sm text-charcoal/55">How did your surprise make you feel?</p><div class="my-6 flex justify-center gap-2"><button v-for="star in 5" :key="star" class="text-4xl transition hover:scale-110" :class="star <= feedbackRating ? 'text-gold' : 'text-charcoal/15'" :aria-label="`${star} stars`" @click="feedbackRating = star">★</button></div><label for="feedback" class="field-label text-left">Tell us about the moment</label><textarea id="feedback" v-model="feedbackText" class="field min-h-28 text-left" placeholder="The best part was…" /><button class="btn-gold mt-5 w-full" @click="sendFeedback">Send Feedback</button></div><div v-else class="py-8 text-center"><span class="text-5xl text-emerald">✓</span><h3 class="mt-4 font-display text-3xl text-emerald-dark">Thank you for sharing.</h3><p class="mt-3 text-sm text-charcoal/55">Your words mean the world to our team.</p><button class="btn-outline mt-6" @click="feedbackOpen = false">Close</button></div></AppModal>
+    <AppModal :open="feedbackOpen" title="Share your Kima experience" @close="feedbackOpen = false"><div v-if="!feedbackSent"><p class="text-sm leading-6 text-charcoal/55">Rate each part of the experience. Your feedback is attached only to this verified, completed order.</p><div class="mt-6 space-y-4"><div v-for="field in feedbackFields" :key="field.key" class="flex items-center justify-between gap-4 rounded-xl bg-cream/60 px-4 py-3"><span :id="`rating-label-${field.key}`" class="text-sm font-semibold text-emerald-dark">{{ field.label }}</span><div class="flex gap-1" role="group" :aria-labelledby="`rating-label-${field.key}`"><button v-for="star in 5" :key="star" type="button" class="text-2xl transition hover:scale-110" :class="star <= feedbackRatings[field.key] ? 'text-gold' : 'text-charcoal/15'" :aria-label="`${field.label}: ${star} stars`" :aria-pressed="star === feedbackRatings[field.key]" @click="feedbackRatings[field.key] = star">★</button></div></div></div><label for="feedback" class="field-label mt-6">Tell us about the moment <span class="font-normal text-charcoal/40">(optional)</span></label><textarea id="feedback" v-model="feedbackText" class="field min-h-28" placeholder="The best part was…" /><button class="btn-gold mt-5 w-full" @click="sendFeedback">Send Detailed Feedback</button></div><div v-else class="py-8 text-center"><span class="text-5xl text-emerald">✓</span><h3 class="mt-4 font-display text-3xl text-emerald-dark">Thank you for sharing.</h3><p class="mt-3 text-sm text-charcoal/55">Your words mean the world to our team.</p><button class="btn-outline mt-6" @click="feedbackOpen = false">Close</button></div></AppModal>
 </StoreLayout></template>

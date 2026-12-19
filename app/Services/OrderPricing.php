@@ -10,6 +10,7 @@ use App\Models\Order;
 use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
+use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +20,15 @@ class OrderPricing
 {
     public function place(array $data, ?int $userId): Order
     {
+        $expectedCurrency = match ($data['buyer_mode'] ?? null) {
+            'local' => 'ETB',
+            'diaspora' => 'USD',
+            default => null,
+        };
+        if ($expectedCurrency !== null && ! hash_equals($expectedCurrency, strtoupper((string) ($data['currency'] ?? '')))) {
+            throw ValidationException::withMessages(['currency' => 'The checkout currency does not match the buyer mode.']);
+        }
+
         $checkoutHash = hash('sha256', json_encode([$data, $userId], JSON_THROW_ON_ERROR));
 
         try {
@@ -101,7 +111,7 @@ class OrderPricing
                 ]);
 
                 if (($data['recipient']['save'] ?? false) && $userId) {
-                    $user = \App\Models\User::find($userId);
+                    $user = User::find($userId);
                     $user?->savedRecipients()->updateOrCreate(
                         ['phone' => $data['recipient']['phone']],
                         [
@@ -158,6 +168,11 @@ class OrderPricing
         $subtotal = 0.0;
         $procurementCost = 0.0;
         $items = [];
+        $requestedQuantities = [];
+        foreach ($itemsData as $itemData) {
+            $productId = (int) $itemData['product_id'];
+            $requestedQuantities[$productId] = ($requestedQuantities[$productId] ?? 0) + (int) $itemData['quantity'];
+        }
 
         foreach ($itemsData as $index => $itemData) {
             $product = $products->get((int) $itemData['product_id']);
@@ -165,8 +180,9 @@ class OrderPricing
                 throw ValidationException::withMessages(["items.{$index}.product_id" => 'This gift is no longer available.']);
             }
             $quantity = (int) $itemData['quantity'];
-            if ($quantity < 1 || $quantity > $product->stock_quantity) {
-                throw ValidationException::withMessages(["items.{$index}.quantity" => "Only {$product->stock_quantity} units are available."]);
+            $requestedQuantity = $requestedQuantities[$product->id] ?? $quantity;
+            if ($quantity < 1 || $requestedQuantity > $product->stock_quantity) {
+                throw ValidationException::withMessages(["items.{$index}.quantity" => "Only {$product->stock_quantity} units are available across all configurations of {$product->name}."]);
             }
 
             $selected = $itemData['options'] ?? [];
@@ -206,8 +222,8 @@ class OrderPricing
             if (! $package?->requires_artist || ! $artist?->isAvailableOn($data['delivery']['date'])) {
                 throw ValidationException::withMessages(['artist_id' => 'This artist is not available for the selected package and date.']);
             }
-            if (filled($data['artist_service'] ?? null)
-                && ! in_array($data['artist_service'], $artist->available_services ?? [], true)) {
+            if (blank($data['artist_service'] ?? null)
+                || ! in_array($data['artist_service'], $artist->available_services ?? [], true)) {
                 throw ValidationException::withMessages(['artist_service' => 'Choose a service offered by this artist.']);
             }
         }

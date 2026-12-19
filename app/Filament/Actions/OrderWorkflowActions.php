@@ -20,6 +20,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 
 class OrderWorkflowActions
 {
@@ -62,37 +63,54 @@ class OrderWorkflowActions
             ->visible(fn (): bool => auth()->user()?->can('upload_delivery_proof') ?? false)
             ->schema([
                 FileUpload::make('proof_media_paths')->label('Photos or videos')->multiple()->required()->maxFiles(6)
-                    ->disk('public')->directory('proof')->maxSize(81920)
+                    ->disk('local')->directory('proof')->maxSize(81920)
                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'])
-                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'proof'))
-                    ->helperText('Images are resized and compressed with GD. Maximum: 8 MB per image or 80 MB per video.')
+                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'proof', 'local'))
+                    ->helperText('Private delivery proof. Images are resized and compressed with GD. Maximum: 8 MB per image or 80 MB per video.')
                     ->columnSpanFull(),
-                Toggle::make('publish_to_showcase')->label('Publish to Captured Moments Showcase')->live()->default(false),
+                Toggle::make('publish_to_showcase')->label('Approve and publish to Captured Moments Showcase')->live()->default(false)
+                    ->helperText('Creates a separate public copy of the first proof file. The original delivery proof remains private.'),
                 TextInput::make('showcase_title')->label('Showcase title')
                     ->default(fn (Order $record): string => 'A Kima surprise · '.$record->order_number)
                     ->required(fn (Get $get): bool => (bool) $get('publish_to_showcase')),
                 Textarea::make('showcase_quote')->label('Customer quote')
                     ->required(fn (Get $get): bool => (bool) $get('publish_to_showcase'))->rows(3),
-                Toggle::make('approve_showcase')->label('Approve for public display')->default(true)
-                    ->visible(fn (Get $get): bool => (bool) $get('publish_to_showcase')),
+                Toggle::make('showcase_consent')->label('Confirm explicit customer consent for public media, name, quote, and location')
+                    ->accepted(fn (Get $get): bool => (bool) $get('publish_to_showcase'))
+                    ->visible(fn (Get $get): bool => (bool) $get('publish_to_showcase'))
+                    ->columnSpanFull(),
             ])
             ->action(function (Order $record, array $data): void {
-                DB::transaction(function () use ($record, $data): void {
-                    $newPaths = array_values($data['proof_media_paths'] ?? []);
+                $publish = (bool) ($data['publish_to_showcase'] ?? false);
+                $newPaths = array_values($data['proof_media_paths'] ?? []);
+                if (count($newPaths) < 1 || count($newPaths) > 6) {
+                    throw ValidationException::withMessages(['proof_media_paths' => 'Upload between one and six proof files.']);
+                }
+                if ($publish && ! ($data['showcase_consent'] ?? false)) {
+                    throw ValidationException::withMessages([
+                        'showcase_consent' => 'Explicit customer consent is required before public showcase publication.',
+                    ]);
+                }
+
+                DB::transaction(function () use ($record, $data, $publish, $newPaths): void {
                     $record->proof_media_paths = array_values(array_unique([
                         ...($record->proof_media_paths ?? []), ...$newPaths,
                     ]));
                     $record->save();
 
+                    $internalNote = 'Proof uploaded by '.auth()->user()?->name;
+                    if ($publish) {
+                        $internalNote .= '; public showcase consent and approval confirmed by '.auth()->user()?->name;
+                    }
                     $record->histories()->create([
                         'status' => $record->status,
                         'public_note' => 'New delivery or reaction proof has been added.',
-                        'internal_note' => 'Proof uploaded by '.auth()->user()?->name,
+                        'internal_note' => $internalNote,
                         'changed_by' => auth()->id(),
                     ]);
 
-                    if ($data['publish_to_showcase'] ?? false) {
-                        $mediaPath = $newPaths[0];
+                    if ($publish) {
+                        $mediaPath = app(MediaUploader::class)->copyProofToShowcase($newPaths[0]);
                         TestimonialShowcase::updateOrCreate(['order_id' => $record->id], [
                             'title' => $data['showcase_title'],
                             'customer_name' => $record->buyer_name,
@@ -105,7 +123,7 @@ class OrderWorkflowActions
                             'media_type' => preg_match('/\.(mp4|mov)$/i', $mediaPath) ? 'video' : 'photo',
                             'media_path' => $mediaPath,
                             'is_featured' => false,
-                            'is_approved' => (bool) ($data['approve_showcase'] ?? true),
+                            'is_approved' => true,
                         ]);
                     }
                 });
@@ -139,7 +157,7 @@ class OrderWorkflowActions
             ->visible(fn (Order $record): bool => ! in_array($record->status, [OrderStatus::Completed, OrderStatus::Cancelled], true)
                 && (auth()->user()?->can('update_order') ?? false))
             ->requiresConfirmation()
-            ->modalDescription('Cancelling does not issue a payment refund. Complete any refund separately with Chapa.')
+            ->modalDescription('Cancelling restocks committed inventory once. It does not issue a payment refund; complete any refund separately with Chapa.')
             ->schema([
                 Textarea::make('internal_note')->required()->rows(3),
                 Toggle::make('notify_customer')->default(true),

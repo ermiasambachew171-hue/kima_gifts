@@ -4,10 +4,11 @@ import { computed, defineAsyncComponent } from 'vue';
 const path = window.location.pathname.replace(/\/+$/, '') || '/';
 const route = computed(() => {
     if (path === '/') return 'Home';
-    if (path.startsWith('/products/')) return 'ProductDetail';
+    if (path.startsWith('/products/') || path.startsWith('/gifts/')) return 'ProductDetail';
     const routes: Record<string, string> = {
-        '/products': 'Catalog', '/surprise-packages': 'SurprisePackages', '/artists': 'Artists',
-        '/moments': 'Moments', '/checkout': 'Checkout', '/track-order': 'TrackOrder',
+        '/products': 'Catalog', '/gifts': 'Catalog', '/surprise-packages': 'SurprisePackages', '/artists': 'Artists',
+        '/moments': 'Moments', '/captured-moments': 'Moments', '/checkout': 'Checkout',
+        '/track-order': 'TrackOrder', '/track': 'TrackOrder',
         '/dashboard': 'Dashboard', '/about': 'About', '/contact': 'Contact',
         '/login': 'Login', '/register': 'Register',
         '/privacy': 'Legal', '/terms': 'Legal',

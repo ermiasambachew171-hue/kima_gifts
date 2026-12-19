@@ -1,31 +1,77 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import ProductCard from '@/Components/ProductCard.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
 import { categories, products } from '@/Lib/data';
+import { productPrice } from '@/Lib/pricing';
+import { useShop } from '@/Stores/useShop';
 
 usePageTitle('Shop Thoughtful Gifts');
+const { state, toggleCurrency } = useShop();
 const params = new URLSearchParams(window.location.search);
+const defaultMax = () => Math.max(0, ...products().map((product) => productPrice(product, state.currency)));
+const numberParam = (name: string, fallback: number): number => {
+    const value = Number(params.get(name) ?? fallback);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+};
 const activeCategory = ref(params.get('category') ?? 'all');
+const activeOccasion = ref(params.get('occasion') ?? 'all');
 const search = ref(params.get('search') ?? '');
 const sort = ref('featured');
-const maxPrice = ref(3000);
+const minPrice = ref(numberParam('min_price', 0));
+const maxPrice = ref(numberParam('max_price', defaultMax()));
 const showFilters = ref(false);
+const occasions = computed(() => [...new Set(products().flatMap((product) => product.occasions))].sort());
+const invalidRange = computed(() => minPrice.value > maxPrice.value);
 const filtered = computed(() => {
     const term = search.value.toLowerCase().trim();
-    const list = products().filter((product) => (activeCategory.value === 'all' || product.categorySlug === activeCategory.value) && (!term || `${product.name} ${product.category} ${product.occasions.join(' ')}`.toLowerCase().includes(term)) && product.priceEtb <= maxPrice.value);
-    return [...list].sort((a,b) => sort.value === 'price-low' ? a.priceEtb - b.priceEtb : sort.value === 'price-high' ? b.priceEtb - a.priceEtb : sort.value === 'rating' ? b.rating - a.rating : Number(b.featured) - Number(a.featured));
+    const list = products().filter((product) => {
+        const price = productPrice(product, state.currency);
+        return (activeCategory.value === 'all' || product.categorySlug === activeCategory.value)
+            && (activeOccasion.value === 'all' || product.occasions.includes(activeOccasion.value))
+            && (!term || `${product.name} ${product.category} ${product.occasions.join(' ')}`.toLowerCase().includes(term))
+            && price >= minPrice.value && price <= maxPrice.value;
+    });
+    return [...list].sort((a, b) => sort.value === 'price-low'
+        ? productPrice(a, state.currency) - productPrice(b, state.currency)
+        : sort.value === 'price-high'
+            ? productPrice(b, state.currency) - productPrice(a, state.currency)
+            : sort.value === 'rating'
+                ? b.rating - a.rating
+                : Number(b.featured) - Number(a.featured));
 });
 const activeName = computed(() => categories().find((category) => category.slug === activeCategory.value)?.name ?? 'All Thoughtful Gifts');
-function reset() { activeCategory.value = 'all'; search.value = ''; maxPrice.value = 3000; sort.value = 'featured'; }
+const hasFilters = computed(() => activeCategory.value !== 'all' || activeOccasion.value !== 'all' || !!search.value || minPrice.value !== 0 || maxPrice.value !== defaultMax());
+
+watch(() => state.currency, () => {
+    minPrice.value = 0;
+    maxPrice.value = defaultMax();
+});
+
+function reset(): void {
+    activeCategory.value = 'all';
+    activeOccasion.value = 'all';
+    search.value = '';
+    minPrice.value = 0;
+    maxPrice.value = defaultMax();
+    sort.value = 'featured';
+}
 </script>
 
 <template><StoreLayout>
     <section class="page-hero"><div class="absolute inset-0 opacity-20"><img src="/images/red-rose-bouquet.jpg" alt="" class="h-full w-full object-cover" /></div><div class="absolute inset-0 bg-gradient-to-r from-emerald-deep via-emerald-deep/90 to-emerald-deep/50" /><div class="site-container relative" data-hero><p class="eyebrow justify-center text-gold">The Kima collection</p><h1 class="mt-4 font-display text-5xl md:text-6xl">{{ activeName }}</h1><p class="mx-auto mt-5 max-w-2xl text-sm leading-7 text-ivory/65 sm:text-base">Thoughtfully chosen, beautifully presented, and delivered with care.</p></div></section>
-    <section class="section-space bg-ivory"><div class="site-container"><div class="mb-8 flex flex-col gap-4 rounded-2xl border border-charcoal/10 bg-white p-4 sm:flex-row sm:items-center"><div class="relative flex-1"><svg class="absolute left-4 top-3.5 h-5 w-5 text-charcoal/35" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input v-model="search" class="field pl-11" placeholder="Search the collection…" aria-label="Search catalog" /></div><button class="btn-outline lg:hidden" @click="showFilters = !showFilters">Filters {{ showFilters ? '−' : '+' }}</button><div class="flex items-center gap-3"><label for="sort" class="text-xs font-semibold text-charcoal/50">Sort by</label><select id="sort" v-model="sort" class="field min-h-11 w-auto py-2"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="rating">Highest rated</option></select></div></div>
-        <div class="grid gap-10 lg:grid-cols-[240px_1fr]"><aside :class="['lg:block', showFilters ? 'block' : 'hidden']"><div class="rounded-2xl border border-charcoal/10 bg-white p-6 lg:sticky lg:top-28"><div class="mb-5 flex items-center justify-between"><h2 class="font-display text-xl text-emerald-dark">Categories</h2><button class="text-xs text-gold-dark underline" @click="reset">Reset</button></div><div class="space-y-1"><button class="filter-link" :class="activeCategory === 'all' ? 'active' : ''" @click="activeCategory = 'all'"><span>All Gifts</span><span>{{ products().length }}</span></button><button v-for="category in categories()" :key="category.id" class="filter-link" :class="activeCategory === category.slug ? 'active' : ''" @click="activeCategory = category.slug"><span>{{ category.name }}</span><span>{{ products().filter(p => p.categorySlug === category.slug).length }}</span></button></div><div class="mt-7 border-t border-charcoal/10 pt-6"><label for="price" class="field-label">Maximum price</label><input id="price" v-model="maxPrice" type="range" min="700" max="3000" step="100" class="w-full accent-[#d4af37]" /><div class="mt-2 flex justify-between text-xs text-charcoal/50"><span>ETB 700</span><span class="font-bold text-emerald-dark">ETB {{ maxPrice.toLocaleString() }}</span></div></div><div class="mt-7 rounded-xl bg-cream/70 p-4"><p class="font-display text-lg text-emerald-dark">Need a little help?</p><p class="mt-2 text-xs leading-5 text-charcoal/55">Tell us about them and we’ll find the perfect gift.</p><AppLink href="/contact" class="mt-3 inline-block text-xs font-bold text-gold-dark underline underline-offset-4">Ask Kima →</AppLink></div></div></aside>
-            <div><div class="mb-6 flex items-center justify-between"><p class="text-sm text-charcoal/55"><span class="font-bold text-emerald-dark">{{ filtered.length }}</span> thoughtful gifts</p><button v-if="activeCategory !== 'all' || search" class="text-xs font-semibold text-gold-dark underline" @click="reset">Clear filters</button></div><div v-if="filtered.length" class="grid grid-cols-2 gap-x-4 gap-y-10 sm:gap-6 xl:grid-cols-3"><ProductCard v-for="product in filtered" :key="product.id" :product="product" /></div><div v-else class="rounded-2xl border border-dashed border-charcoal/20 bg-white px-6 py-20 text-center"><span class="text-4xl">♡</span><h2 class="mt-4 font-display text-3xl text-emerald-dark">No exact match, yet.</h2><p class="mt-3 text-sm text-charcoal/55">Try another search or explore the full collection.</p><button class="btn-forest mt-6" @click="reset">View all gifts</button></div></div>
-        </div></div></section>
+    <section class="section-space bg-ivory"><div class="site-container">
+        <div class="mb-8 flex flex-col gap-4 rounded-2xl border border-charcoal/10 bg-white p-4 sm:flex-row sm:items-center"><div class="relative flex-1"><svg class="absolute left-4 top-3.5 h-5 w-5 text-charcoal/35" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input v-model="search" class="field pl-11" placeholder="Search the collection…" aria-label="Search catalog" /></div><button class="btn-outline lg:hidden" @click="showFilters = !showFilters">Filters {{ showFilters ? '−' : '+' }}</button><button class="btn-outline shrink-0 text-xs" @click="toggleCurrency">Show {{ state.currency === 'ETB' ? 'USD' : 'ETB' }} prices</button><div class="flex items-center gap-3"><label for="sort" class="text-xs font-semibold text-charcoal/50">Sort by</label><select id="sort" v-model="sort" class="field min-h-11 w-auto py-2"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="rating">Highest rated</option></select></div></div>
+        <div class="grid gap-10 lg:grid-cols-[250px_1fr]">
+            <aside :class="['lg:block', showFilters ? 'block' : 'hidden']"><div class="rounded-2xl border border-charcoal/10 bg-white p-6 lg:sticky lg:top-28"><div class="flex items-center justify-between"><h2 class="font-display text-xl text-emerald-dark">Filters</h2><button class="text-xs text-gold-dark underline" @click="reset">Reset</button></div>
+                <div class="mt-5 space-y-1"><p class="field-label">Categories</p><button class="filter-link" :class="activeCategory === 'all' ? 'active' : ''" @click="activeCategory = 'all'"><span>All Gifts</span><span>{{ products().length }}</span></button><button v-for="category in categories()" :key="category.id" class="filter-link" :class="activeCategory === category.slug ? 'active' : ''" @click="activeCategory = category.slug"><span>{{ category.name }}</span><span>{{ products().filter((product) => product.categorySlug === category.slug).length }}</span></button></div>
+                <div class="mt-6 border-t border-charcoal/10 pt-5"><label for="occasion-filter" class="field-label">Occasion</label><select id="occasion-filter" v-model="activeOccasion" class="field"><option value="all">All occasions</option><option v-for="occasion in occasions" :key="occasion" :value="occasion">{{ occasion }}</option></select></div>
+                <fieldset class="mt-6 border-t border-charcoal/10 pt-5"><legend class="field-label">Price range ({{ state.currency }})</legend><div class="grid grid-cols-2 gap-3"><div><label for="min-price" class="text-[10px] text-charcoal/45">Minimum</label><input id="min-price" v-model.number="minPrice" type="number" min="0" class="field mt-1 px-3" /></div><div><label for="max-price" class="text-[10px] text-charcoal/45">Maximum</label><input id="max-price" v-model.number="maxPrice" type="number" min="0" class="field mt-1 px-3" /></div></div><p v-if="invalidRange" class="field-error mt-2">Minimum price must not exceed maximum price.</p><p class="mt-2 text-[10px] leading-5 text-charcoal/40">Filters use each product’s current {{ state.currency }} price, without currency conversion.</p></fieldset>
+                <div class="mt-7 rounded-xl bg-cream/70 p-4"><p class="font-display text-lg text-emerald-dark">Need a little help?</p><p class="mt-2 text-xs leading-5 text-charcoal/55">Tell us about them and we’ll find the perfect gift.</p><AppLink href="/contact" class="mt-3 inline-block text-xs font-bold text-gold-dark underline underline-offset-4">Ask Kima →</AppLink></div>
+            </div></aside>
+            <div><div class="mb-6 flex items-center justify-between"><p class="text-sm text-charcoal/55"><span class="font-bold text-emerald-dark">{{ filtered.length }}</span> thoughtful gifts</p><button v-if="hasFilters" class="text-xs font-semibold text-gold-dark underline" @click="reset">Clear filters</button></div><div v-if="filtered.length" class="grid grid-cols-2 gap-x-4 gap-y-10 sm:gap-6 xl:grid-cols-3"><ProductCard v-for="product in filtered" :key="product.id" :product="product" /></div><div v-else class="rounded-2xl border border-dashed border-charcoal/20 bg-white px-6 py-20 text-center"><span class="text-4xl">♡</span><h2 class="mt-4 font-display text-3xl text-emerald-dark">No exact match, yet.</h2><p class="mt-3 text-sm text-charcoal/55">Try another occasion, price range, or search.</p><button class="btn-forest mt-6" @click="reset">View all gifts</button></div></div>
+        </div>
+    </div></section>
 </StoreLayout></template>

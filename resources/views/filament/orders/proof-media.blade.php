@@ -1,8 +1,9 @@
 @php($paths = $getState() ?? [])
+@php($order = $getRecord())
 
 <div class="space-y-4">
     @forelse ($paths as $path)
-        @php($url = \App\Support\Media::url($path))
+        @php($url = \App\Support\Media::proofUrl($order, $path))
         <div class="overflow-hidden rounded-xl border border-gray-200 bg-gray-50">
             @if (preg_match('/\.(mp4|mov)$/i', $path))
                 <video src="{{ $url }}" controls preload="metadata" class="max-h-[480px] w-full bg-black"></video>

@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\Storage;
 
 class TestimonialShowcase extends Model
 {
+    protected $table = 'testimonials_showcases';
+
     protected $guarded = ['id'];
 
     protected function casts(): array

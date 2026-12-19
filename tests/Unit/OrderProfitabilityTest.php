@@ -3,7 +3,7 @@
 namespace Tests\Unit;
 
 use App\Models\Order;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
 class OrderProfitabilityTest extends TestCase
 {

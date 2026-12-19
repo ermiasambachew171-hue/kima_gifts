@@ -35,6 +35,7 @@ const state = reactive<ShopState>({
 });
 
 let initialized = false;
+let currencyRequest = 0;
 
 export function useShop() {
     if (!initialized && typeof window !== 'undefined') {
@@ -59,22 +60,43 @@ export function useShop() {
         return state.currency === 'USD' ? selected.feeUsd : selected.feeEtb;
     });
     const addonsFee = computed(() => addons().filter((item) => state.config.addonIds.includes(item.id)).reduce((sum, item) => sum + (state.currency === 'USD' ? item.priceUsd : item.priceEtb), 0));
-    const deliveryFee = computed(() => state.currency === 'USD' ? 2 : 100);
+    const deliveryFee = computed(() => state.items.length || state.config.packageSlug
+        ? state.currency === 'USD' ? 2 : 100
+        : 0);
     const total = computed(() => subtotal.value + packageFee.value + artistFee.value + addonsFee.value + deliveryFee.value);
 
-    function addItem(product: Product, quantity = 1, selectedOptions: Record<string, number> = {}) {
+    function bagQuantity(productId: number, exceptKey?: string): number {
+        return state.items
+            .filter((item) => item.product.id === productId && item.key !== exceptKey)
+            .reduce((total, item) => total + item.quantity, 0);
+    }
+
+    function addItem(product: Product, quantity = 1, selectedOptions: Record<string, number> = {}): number {
+        const requested = Math.max(0, Math.floor(quantity));
+        const available = Math.max(0, Math.floor(product.stock));
+        const remaining = Math.max(0, available - bagQuantity(product.id));
+        if (!Number.isFinite(requested) || !requested || !remaining) return 0;
+
         const key = `${product.id}:${Object.keys(selectedOptions).sort().map((id) => `${id}-${selectedOptions[id]}`).join(':')}`;
         const existing = state.items.find((item) => item.key === key);
-        if (existing) existing.quantity += quantity;
-        else state.items.push({ key, product, quantity, selectedOptions });
+        const added = Math.min(requested, remaining);
+        if (!added) return 0;
+
+        if (existing) existing.quantity += added;
+        else state.items.push({ key, product, quantity: added, selectedOptions });
         state.cartOpen = true;
+
+        return added;
     }
 
     function updateQuantity(key: string, quantity: number) {
         const item = state.items.find((entry) => entry.key === key);
         if (!item) return;
-        if (quantity < 1) state.items = state.items.filter((entry) => entry.key !== key);
-        else item.quantity = Math.min(quantity, item.product.stock);
+        const requested = Math.floor(quantity);
+        const available = Math.max(0, Math.floor(item.product.stock));
+        const maximum = Math.max(0, available - bagQuantity(item.product.id, key));
+        if (!Number.isFinite(requested) || requested < 1 || maximum < 1) state.items = state.items.filter((entry) => entry.key !== key);
+        else item.quantity = Math.min(requested, maximum);
     }
 
     function removeItem(key: string) {
@@ -86,9 +108,10 @@ export function useShop() {
         state.config = { packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate: null };
     }
 
-    function toggleCurrency() {
+    function setCurrency(next: Currency) {
         const previous = state.currency;
-        const next = previous === 'ETB' ? 'USD' : 'ETB';
+        if (previous === next) return;
+        const request = ++currencyRequest;
         state.currency = next;
         if (previewMode) return;
 
@@ -102,8 +125,12 @@ export function useShop() {
         }).then((response) => {
             if (!response.ok) throw new Error('Currency could not be saved.');
         }).catch(() => {
-            state.currency = previous;
+            if (request === currencyRequest) state.currency = previous;
         });
+    }
+
+    function toggleCurrency() {
+        setCurrency(state.currency === 'ETB' ? 'USD' : 'ETB');
     }
 
     return {
@@ -119,6 +146,7 @@ export function useShop() {
         updateQuantity,
         removeItem,
         clearCart,
+        setCurrency,
         toggleCurrency,
         unitPrice: (item: CartItem) => productPrice(item.product, state.currency) + selectedOptionsPrice(item.product, item.selectedOptions, state.currency),
     };

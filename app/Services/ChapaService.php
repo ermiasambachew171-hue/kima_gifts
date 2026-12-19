@@ -34,10 +34,13 @@ class ChapaService
 
             $latest = $order->paymentTransactions()->latest('id')->first();
             if ($latest?->status === 'initialized' && filled($latest->checkout_url)) {
+                $expectedMode = strtolower((string) config('services.chapa.mode'));
+                $initializedMode = strtolower((string) $latest->mode);
                 if ($order->chapa_tx_ref !== $latest->tx_ref
                     || abs((float) $order->total_amount - (float) $latest->amount) > 0.001
-                    || ! hash_equals($order->currency, $latest->currency)) {
-                    throw new PaymentException('This order changed after payment initialization. Please contact support before paying.', 409);
+                    || ! hash_equals($order->currency, $latest->currency)
+                    || ! hash_equals($expectedMode, $initializedMode)) {
+                    throw new PaymentException('This order changed or was initialized in another Chapa mode. Please contact support before paying.', 409);
                 }
 
                 return ['url' => $latest->checkout_url];
@@ -91,7 +94,11 @@ class ChapaService
 
             $body = $response->json();
             $checkoutUrl = $body['data']['checkout_url'] ?? null;
-            if (! $response->successful() || ($body['status'] ?? null) !== 'success' || ! $this->validCheckoutUrl($checkoutUrl)) {
+            $responseMode = $body['data']['mode'] ?? config('services.chapa.mode');
+            $expectedMode = strtolower((string) config('services.chapa.mode'));
+            if (! $response->successful() || ($body['status'] ?? null) !== 'success'
+                || ! $this->validCheckoutUrl($checkoutUrl) || ! is_scalar($responseMode)
+                || ! hash_equals($expectedMode, strtolower((string) $responseMode))) {
                 $transaction->update(['status' => 'initialization_failed']);
                 Log::warning('Chapa initialization rejected', ['order_id' => $order->id, 'http_status' => $response->status()]);
 
@@ -101,7 +108,7 @@ class ChapaService
             $transaction->update([
                 'status' => 'initialized',
                 'checkout_url' => $checkoutUrl,
-                'mode' => $body['data']['mode'] ?? config('services.chapa.mode'),
+                'mode' => strtolower((string) $responseMode),
             ]);
 
             return ['url' => $checkoutUrl];
@@ -195,38 +202,43 @@ class ChapaService
                 }
                 $wasPaid = $order->payment_status === PaymentStatus::Paid;
                 $transaction->update(['status' => 'paid', 'chapa_reference' => $reference, 'mode' => $mode, 'paid_at' => now()]);
-                $order->forceFill([
-                    'payment_status' => PaymentStatus::Paid,
-                    'chapa_tx_ref' => $transaction->tx_ref,
-                    'chapa_reference' => $reference,
-                ])->save();
 
                 if ($wasPaid) {
+                    // Record the duplicate attempt without replacing the successful
+                    // attempt that currently owns the order's payment state.
                     Log::critical('Duplicate verified payment received', ['order_id' => $order->id, 'transaction_id' => $transaction->id]);
                     $order->histories()->create(['status' => $order->status, 'public_note' => null, 'internal_note' => "Duplicate verified payment requires refund review. Chapa reference: {$reference}"]);
-                } elseif ($order->status === OrderStatus::OrderReceived) {
-                    try {
-                        $history = app(OrderWorkflow::class)->transition(
-                            $order,
-                            OrderStatus::PaymentConfirmed,
-                            'Payment was independently verified with Chapa. Your order is confirmed.',
-                            "Chapa reference: {$reference}",
-                        );
-                    } catch (InventoryException $exception) {
+                } else {
+                    $order->forceFill([
+                        'payment_status' => PaymentStatus::Paid,
+                        'chapa_tx_ref' => $transaction->tx_ref,
+                        'chapa_reference' => $reference,
+                    ])->save();
+
+                    if ($order->status === OrderStatus::OrderReceived) {
+                        try {
+                            $history = app(OrderWorkflow::class)->transition(
+                                $order,
+                                OrderStatus::PaymentConfirmed,
+                                'Payment was independently verified with Chapa. Your order is confirmed.',
+                                "Chapa reference: {$reference}",
+                            );
+                        } catch (InventoryException $exception) {
+                            $order->histories()->create([
+                                'status' => $order->status,
+                                'public_note' => 'Payment was verified. Our team is confirming gift availability before preparation.',
+                                'internal_note' => 'Inventory review required: '.$exception->getMessage()." Chapa reference: {$reference}",
+                            ]);
+                            Log::critical('Verified payment needs inventory review', ['order_id' => $order->id, 'reason' => $exception->getMessage()]);
+                        }
+                    } else {
                         $order->histories()->create([
                             'status' => $order->status,
-                            'public_note' => 'Payment was verified. Our team is confirming gift availability before preparation.',
-                            'internal_note' => 'Inventory review required: '.$exception->getMessage()." Chapa reference: {$reference}",
+                            'public_note' => null,
+                            'internal_note' => "Payment received for an order in {$order->status->value}; manual review required. Chapa reference: {$reference}",
                         ]);
-                        Log::critical('Verified payment needs inventory review', ['order_id' => $order->id, 'reason' => $exception->getMessage()]);
+                        Log::critical('Payment received for a non-new order', ['order_id' => $order->id, 'status' => $order->status->value]);
                     }
-                } elseif (! $wasPaid) {
-                    $order->histories()->create([
-                        'status' => $order->status,
-                        'public_note' => null,
-                        'internal_note' => "Payment received for an order in {$order->status->value}; manual review required. Chapa reference: {$reference}",
-                    ]);
-                    Log::critical('Payment received for a non-new order', ['order_id' => $order->id, 'status' => $order->status->value]);
                 }
             } elseif (in_array($status, ['refunded', 'reversed'], true)) {
                 $changed = $transaction->status !== $status;

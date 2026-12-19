@@ -93,6 +93,12 @@ export interface CartItem {
     selectedOptions: Record<string, number>;
 }
 
+export interface CartQuoteItem {
+    product_id: number;
+    quantity: number;
+    options: Record<string, number>;
+}
+
 export interface CartConfig {
     packageSlug: string | null;
     addonIds: number[];
@@ -115,6 +121,11 @@ export interface Moment {
     media: string;
     videoUrl?: string | null;
     featured: boolean;
+}
+
+export interface ProofMedia {
+    url: string;
+    type: 'image' | 'video';
 }
 
 export interface CartTotals {

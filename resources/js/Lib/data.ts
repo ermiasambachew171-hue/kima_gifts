@@ -1,7 +1,7 @@
 import { previewMode } from '@/Lib/environment';
 import { sharedPageProps } from '@/Lib/page';
 import { demoAddons, demoArtists, demoCategories, demoMoments, demoPackages, demoProducts } from '@/Data/demo';
-import type { Addon, Artist, Category, Moment, Product, SurprisePackage } from '@/Types';
+import type { Addon, Artist, Category, Moment, Product, ProofMedia, SurprisePackage } from '@/Types';
 
 interface PageProps {
     currency?: 'ETB' | 'USD';
@@ -20,7 +20,7 @@ interface PageProps {
         orderNumber: string; status: string; statusLabel: string; paymentStatus: string; currency: 'ETB' | 'USD'; total: number;
         recipientName: string; deliveryCity: string; subCity: string; address?: string | null; landmark?: string | null;
         deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null; package?: string | null;
-        artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: string[];
+        artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: ProofMedia[];
         history: Array<{ status: string; label: string; note?: string | null; createdAt?: string | null }>;
     };
     errors?: Record<string, string[]>;
@@ -32,36 +32,42 @@ export function pageProps(): PageProps {
     return sharedPageProps as PageProps;
 }
 
+// Demo records are isolated to the explicit Vite preview. A missing Laravel
+// prop must never silently substitute sample products, prices, or testimonials.
 export function categories(): Category[] {
-    return pageProps().categories ?? demoCategories;
+    return previewMode ? demoCategories : pageProps().categories ?? [];
 }
 
 export function products(): Product[] {
-    return pageProps().products ?? demoProducts;
+    return previewMode ? demoProducts : pageProps().products ?? [];
 }
 
 export function findProduct(slug?: string | null): Product | undefined {
-    const all = pageProps().product ? [pageProps().product as Product] : products();
-    return all.find((product) => product.slug === slug) ?? (pageProps().product as Product | undefined) ?? all[0];
+    const all = pageProps().product && !previewMode ? [pageProps().product as Product] : products();
+    return all.find((product) => product.slug === slug)
+        ?? (!previewMode ? pageProps().product : undefined)
+        ?? (previewMode ? all[0] : undefined);
 }
 
 export function packages(): SurprisePackage[] {
-    return pageProps().packages ?? demoPackages;
+    return previewMode ? demoPackages : pageProps().packages ?? [];
 }
 
 export function addons(): Addon[] {
-    return pageProps().addons ?? demoAddons;
+    return previewMode ? demoAddons : pageProps().addons ?? [];
 }
 
 export function artists(): Artist[] {
-    return pageProps().artists ?? demoArtists;
+    return previewMode ? demoArtists : pageProps().artists ?? [];
 }
 
 export function findArtist(slug?: string | null): Artist | undefined {
-    const all = pageProps().artist ? [pageProps().artist as Artist] : artists();
-    return all.find((artist) => artist.slug === slug) ?? (pageProps().artist as Artist | undefined) ?? all[0];
+    const all = pageProps().artist && !previewMode ? [pageProps().artist as Artist] : artists();
+    return all.find((artist) => artist.slug === slug)
+        ?? (!previewMode ? pageProps().artist : undefined)
+        ?? (previewMode ? all[0] : undefined);
 }
 
 export function moments(): Moment[] {
-    return pageProps().moments ?? demoMoments;
+    return previewMode ? demoMoments : pageProps().moments ?? [];
 }

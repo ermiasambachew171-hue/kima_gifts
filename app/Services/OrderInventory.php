@@ -17,17 +17,20 @@ class OrderInventory
                 return;
             }
 
-            $items = $locked->items()->get();
+            $quantities = $locked->items()->get()
+                ->groupBy('product_id')
+                ->map(fn ($items): int => (int) $items->sum('quantity'))
+                ->sortKeys();
             $products = [];
-            foreach ($items as $item) {
-                $product = Product::query()->lockForUpdate()->find($item->product_id);
+            foreach ($quantities as $productId => $quantity) {
+                $product = Product::query()->lockForUpdate()->find($productId);
                 if (! $product) {
-                    throw new InventoryException("Product #{$item->product_id} no longer exists.");
+                    throw new InventoryException("Product #{$productId} no longer exists.");
                 }
-                if ($product->stock_quantity < $item->quantity) {
-                    throw new InventoryException("Insufficient stock for {$product->name}.");
+                if ($product->stock_quantity < $quantity) {
+                    throw new InventoryException("Insufficient stock for {$product->name} across all configurations.");
                 }
-                $products[] = [$product, $item->quantity];
+                $products[] = [$product, $quantity];
             }
 
             foreach ($products as [$product, $quantity]) {
@@ -44,9 +47,13 @@ class OrderInventory
             if (! $locked->inventory_committed_at || $locked->inventory_restocked_at) {
                 return;
             }
-            foreach ($locked->items()->get() as $item) {
-                Product::withTrashed()->whereKey($item->product_id)->lockForUpdate()->first()
-                    ?->increment('stock_quantity', $item->quantity);
+            $quantities = $locked->items()->get()
+                ->groupBy('product_id')
+                ->map(fn ($items): int => (int) $items->sum('quantity'))
+                ->sortKeys();
+            foreach ($quantities as $productId => $quantity) {
+                Product::withTrashed()->whereKey($productId)->lockForUpdate()->first()
+                    ?->increment('stock_quantity', $quantity);
             }
             $locked->forceFill(['inventory_restocked_at' => now()])->save();
         });

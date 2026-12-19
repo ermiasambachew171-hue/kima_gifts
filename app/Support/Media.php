@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\Order;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 
 class Media
 {
@@ -21,5 +23,17 @@ class Media
         }
 
         return Storage::disk('public')->url($path);
+    }
+
+    public static function proofUrl(Order $order, ?string $path): ?string
+    {
+        if (blank($path) || ! in_array($path, $order->proof_media_paths ?? [], true)) {
+            return null;
+        }
+
+        return URL::temporarySignedRoute('orders.proof-media', now()->addHour(), [
+            'order' => $order->getKey(),
+            'path' => $path,
+        ]);
     }
 }
