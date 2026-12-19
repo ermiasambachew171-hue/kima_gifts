@@ -79,6 +79,10 @@ export function useShop() {
     watch(() => state.config, (config) => localStorage.setItem(SURPRISE_CONFIG_STORAGE_KEY, JSON.stringify(config)), { deep: true });
 
     const itemCount = computed(() => state.items.reduce((sum, item) => sum + item.quantity, 0));
+    const selectionCount = computed(() => itemCount.value
+        + (state.config.packageSlug ? 1 : 0)
+        + (state.config.artistId ? 1 : 0)
+        + state.config.addonIds.length);
     const subtotal = computed(() => cartSubtotal(state.items, state.currency));
     const packageFee = computed(() => {
         const selected = packages().find((item) => item.slug === state.config.packageSlug);
@@ -134,9 +138,31 @@ export function useShop() {
         state.items = state.items.filter((item) => item.key !== key);
     }
 
-    function clearCart() {
+    function removePackage() {
+        state.config.packageSlug = null;
+        state.config.addonIds = [];
+        state.config.artistId = null;
+        state.config.artistService = null;
+    }
+
+    function removeArtist() {
+        state.config.artistId = null;
+        state.config.artistService = null;
+    }
+
+    function removeAddon(id: number) {
+        state.config.addonIds = state.config.addonIds.filter((addonId) => addonId !== id);
+    }
+
+    function clearSelection() {
         state.items = [];
-        state.config = emptySurpriseConfig();
+        removePackage();
+        // Clearing the bag must not erase a customer's delivery-date draft.
+    }
+
+    function clearCart() {
+        clearSelection();
+        state.config.deliveryDate = null;
         try {
             sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
         } catch {
@@ -172,6 +198,7 @@ export function useShop() {
     return {
         state,
         itemCount,
+        selectionCount,
         subtotal,
         packageFee,
         artistFee,
@@ -181,6 +208,10 @@ export function useShop() {
         addItem,
         updateQuantity,
         removeItem,
+        removePackage,
+        removeArtist,
+        removeAddon,
+        clearSelection,
         clearCart,
         setCurrency,
         toggleCurrency,

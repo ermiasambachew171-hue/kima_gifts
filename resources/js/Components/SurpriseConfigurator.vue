@@ -5,6 +5,7 @@ import { addons, artists, packages, products } from '@/Lib/data';
 import FormField from '@/Components/UI/FormField.vue';
 import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
+import ClearBagButton from '@/Components/UI/ClearBagButton.vue';
 import { previewMode } from '@/Lib/environment';
 import { formatMoney, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
 import { useShop } from '@/Stores/useShop';
@@ -23,7 +24,7 @@ const props = withDefaults(defineProps<{
 });
 const emit = defineEmits<{ checkout: [] }>();
 
-const { state, subtotal, deliveryFee, addItem, removeItem } = useShop();
+const { state, selectionCount, subtotal, deliveryFee, addItem, removeItem } = useShop();
 const giftSearch = ref('');
 const giftCategory = ref('all');
 const giftError = ref('');
@@ -353,6 +354,14 @@ defineExpose({ validate });
 
         <div v-if="selectedPackage || selectedArtist" class="mt-7 border-t border-charcoal/10 pt-6"><FormField :label="`${giftPicker ? 5 : 4}. Surprise date`" for="configurator-date" required class="max-w-sm"><AppDatePicker id="configurator-date" v-model="state.config.deliveryDate" :min-date="minDate" :disabled-dates="selectedArtist?.unavailableDates ?? []" /></FormField><p v-if="availability === 'checking'" class="mt-2 text-xs text-charcoal/50" role="status">Checking live artist availability…</p><p v-else-if="availability === 'available'" class="mt-2 text-xs font-semibold text-emerald">✓ This artist is available on the selected date.</p><p v-else-if="availabilityMessage" class="field-error mt-2" role="alert">{{ availabilityMessage }}</p></div>
 
-        <div class="mt-7 rounded-xl bg-cream/70 p-5"><div class="flex items-center justify-between gap-3"><h3 class="font-display text-xl text-emerald-dark">Live order total</h3><span v-if="quoting" class="text-xs text-charcoal/50" role="status">Updating exact total…</span><span v-else-if="serverQuote" class="text-xs font-semibold text-emerald">Server calculated</span><span v-else class="text-xs font-semibold text-gold-dark">Estimated — server quote required</span></div><dl class="mt-4 space-y-2 text-sm"><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Gifts</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Package</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Artist</dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Add-ons</dt><dd>{{ money(displayQuote.addonsFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Delivery</dt><dd>{{ money(displayQuote.deliveryFee) }}</dd></div><div class="flex justify-between gap-4 border-t border-charcoal/10 pt-3 text-base font-bold text-emerald-dark"><dt>Total</dt><dd>{{ money(displayQuote.total) }}</dd></div></dl><p v-if="quoteError" class="field-error mt-4" role="alert">{{ quoteError }}</p><button v-if="checkoutAction" type="button" class="btn-gold mt-5 w-full" :disabled="quoting || availability === 'checking'" @click="continueCheckout">Continue to Checkout →</button><slot /></div>
+        <div class="mt-7 rounded-xl bg-cream/70 p-5">
+            <div class="flex items-center justify-between gap-3"><h3 class="font-display text-xl text-emerald-dark">Current selection total</h3><span v-if="quoting" class="text-xs text-charcoal/50" role="status">Updating exact total…</span><span v-else-if="serverQuote" class="text-xs font-semibold text-emerald">Server calculated</span><span v-else class="text-xs font-semibold text-gold-dark">Estimated — server quote required</span></div>
+            <p class="mt-1 text-xs leading-5 text-charcoal/50">All selected gifts, package, artist, add-ons, and delivery—not the price of one gift alone.</p>
+            <dl class="mt-4 space-y-2 text-sm"><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Gifts</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Package</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Artist</dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Add-ons</dt><dd>{{ money(displayQuote.addonsFee) }}</dd></div><div class="flex justify-between gap-4"><dt class="text-charcoal/55">Delivery</dt><dd>{{ money(displayQuote.deliveryFee) }}</dd></div><div class="flex justify-between gap-4 border-t border-charcoal/10 pt-3 text-base font-bold text-emerald-dark"><dt>Selection total</dt><dd>{{ money(displayQuote.total) }}</dd></div></dl>
+            <p v-if="quoteError" class="field-error mt-4" role="alert">{{ quoteError }}</p>
+            <button v-if="checkoutAction" type="button" class="btn-gold mt-5 w-full" :disabled="quoting || availability === 'checking'" @click="continueCheckout">Continue to Checkout →</button>
+            <ClearBagButton v-if="selectionCount" class="mt-4" />
+            <slot />
+        </div>
     </section>
 </template>

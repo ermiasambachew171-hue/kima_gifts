@@ -66,4 +66,29 @@ describe('surprise configuration persistence', () => {
         expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
         expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
     });
+
+    it('clears only purchasable selections when the customer clears the bag', async () => {
+        const { useShop, nextTick } = await loadShop();
+        const shop = useShop();
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        shop.state.config = {
+            packageSlug: 'vip-surprise', addonIds: [1, 3], artistId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        };
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ buyerName: 'Keep This Draft' }));
+        expect(shop.selectionCount.value).toBe(4);
+
+        shop.clearSelection();
+        await nextTick();
+
+        expect(shop.selectionCount.value).toBe(0);
+        expect(shop.state.config).toEqual({
+            packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate,
+        });
+        expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!).buyerName).toBe('Keep This Draft');
+
+        shop.clearCart();
+        expect(shop.state.config.deliveryDate).toBeNull();
+        expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    });
 });

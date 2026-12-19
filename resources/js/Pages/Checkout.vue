@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
+import AppLink from '@/Components/UI/AppLink.vue';
 import LegalLink from '@/Components/UI/LegalLink.vue';
+import ClearBagButton from '@/Components/UI/ClearBagButton.vue';
 import FormField from '@/Components/UI/FormField.vue';
 import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
@@ -10,6 +12,7 @@ import PhoneField from '@/Components/UI/PhoneField.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
 import { CHECKOUT_DRAFT_KEY, useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
+import { selectionConfigurationError } from '@/Lib/selection';
 import { addons, artists, packages, products, pageProps } from '@/Lib/data';
 import { navigate, previewMode } from '@/Lib/environment';
 import type { CartItem, CartTotals, Currency } from '@/Types';
@@ -78,7 +81,7 @@ const paymentNoticeBody = computed(() => previewMode
     ? 'Continue to a clearly marked demo tracking page. No order is sent to Laravel, no Chapa request is made, and no money moves.'
     : 'You’ll review a clearly marked simulator. It never contacts Chapa or moves money, and it cannot run in production.');
 const paymentButtonLabel = computed(() => previewMode ? 'Explore Demo Tracking' : demoPayment.value ? 'Continue to Demo Payment' : 'Continue to Payment');
-const { state, itemCount, subtotal: estimatedSubtotal, packageFee: estimatedPackageFee, artistFee: estimatedArtistFee, addonsFee: estimatedAddonsFee, deliveryFee: estimatedDeliveryFee, total: estimatedTotal, unitPrice, clearCart, setCurrency } = useShop();
+const { state, itemCount, selectionCount, subtotal: estimatedSubtotal, packageFee: estimatedPackageFee, artistFee: estimatedArtistFee, addonsFee: estimatedAddonsFee, deliveryFee: estimatedDeliveryFee, total: estimatedTotal, unitPrice, removeItem, removePackage, removeArtist, removeAddon, clearCart, setCurrency } = useShop();
 // Refresh persisted display data and estimates from the current server catalog.
 // Unknown/unpublished products are left for the server quote to reject.
 state.items.forEach((item) => {
@@ -116,9 +119,11 @@ watch(() => [form, buyerMode.value, state.currency, state.items, state.config], 
 const selectedPackage = computed(() => packages().find((item) => item.slug === state.config.packageSlug));
 const selectedArtist = computed(() => artists().find((item) => item.id === state.config.artistId));
 const selectedAddons = computed(() => addons().filter((item) => state.config.addonIds.includes(item.id)));
+const configurationError = computed(() => selectionConfigurationError(state.config, selectedPackage.value, selectedArtist.value, selectedAddons.value));
 const hasDeliveryDetails = computed(() => Boolean(form.recipientName || form.recipientPhone || form.address || form.landmark || form.deliveryDate || form.giftMessage || form.deliveryInstructions || form.alternatePhone || form.recipientEmail || form.isAnonymous));
 const minDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 const hasShippableItems = computed(() => state.items.length > 0 || !!selectedPackage.value);
+const canSubmit = computed(() => hasShippableItems.value && !configurationError.value);
 watch(() => form.deliveryDate, (date) => { state.config.deliveryDate = date || null; }, { immediate: true });
 const quoteKey = computed(() => JSON.stringify({
     currency: state.currency,
@@ -158,6 +163,11 @@ async function refreshQuote(): Promise<boolean> {
     serverAddonPrices.value = {};
     quotedKey.value = '';
     quoteError.value = '';
+    if (configurationError.value) {
+        quoteError.value = configurationError.value;
+        quoting.value = false;
+        return false;
+    }
     if (!hasShippableItems.value || previewMode) {
         quoting.value = false;
         return previewMode && hasShippableItems.value;
@@ -201,11 +211,16 @@ function scheduleQuote(): void {
     quoteVersion++;
     serverQuote.value = null;
     quotedKey.value = '';
+    quoting.value = false;
+    quoteError.value = '';
     if (quoteTimer) window.clearTimeout(quoteTimer);
     quoteTimer = window.setTimeout(() => void refreshQuote(), 250);
 }
 
-watch(quoteKey, scheduleQuote, { immediate: true });
+watch(quoteKey, () => {
+    delete errors.value.checkout;
+    scheduleQuote();
+}, { immediate: true });
 onBeforeUnmount(() => {
     quoteVersion++;
     if (quoteTimer) window.clearTimeout(quoteTimer);
@@ -280,8 +295,18 @@ function payload() {
         package_slug: state.config.packageSlug, addon_ids: state.config.addonIds, artist_id: state.config.artistId, artist_service: state.config.artistService,
     };
 }
+function handleBagCleared(): void {
+    step.value = 1;
+    errors.value = {};
+    submitting.value = false;
+}
+
 async function submitOrder(): Promise<void> {
-    if (!validateStep(3) || !hasShippableItems.value) return;
+    if (configurationError.value) {
+        errors.value.checkout = configurationError.value;
+        return;
+    }
+    if (!validateStep(3) || !canSubmit.value) return;
     if (previewMode) {
         sessionStorage.setItem('kima-last-order', JSON.stringify({ ...payload(), order_number: 'KG-DEMO-1001', total: total.value }));
         clearCart();
@@ -381,8 +406,8 @@ async function submitOrder(): Promise<void> {
                         <div v-if="demoPayment" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4"><h3 class="text-sm font-bold text-emerald-dark">{{ paymentNoticeTitle }}</h3><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ paymentNoticeBody }}</p></div>
                         <div v-else class="mt-5 rounded-xl border border-gold/30 bg-gold/5 p-4"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald text-lg text-gold">◇</span><div><h3 class="text-sm font-bold text-emerald-dark">Pay securely with Chapa</h3><p class="mt-1 text-[11px] leading-5 text-charcoal/50">Card, mobile money, or bank transfer on Chapa’s secure checkout.</p></div></div><div class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-charcoal/55"><span class="text-emerald">✓</span> ETB & USD supported <span class="mx-1">·</span><span class="text-emerald">✓</span> Server-verified payment</div></div>
                         <label class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>I confirm the recipient and delivery details are correct, and I agree to Kima’s <LegalLink document="terms" class="font-semibold text-gold-dark underline">terms</LegalLink> and <LegalLink document="privacy" class="font-semibold text-gold-dark underline">privacy policy</LegalLink>. They open here without clearing this form.</span></label>
-                        <p v-if="errors.agree" class="field-error">{{ errors.agree }}</p><p v-if="!hasShippableItems" class="field-error mt-4">Your bag is empty. Add a gift or choose a surprise package first.</p>
-                        <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2">← Back</button><button type="button" class="btn-gold" :disabled="submitting || quoting || !hasShippableItems || (!previewMode && !quoteCurrent)" @click="submitOrder">{{ submitting ? 'Preparing checkout…' : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }} →</button></div>
+                        <p v-if="errors.agree" class="field-error">{{ errors.agree }}</p><p v-if="configurationError" class="field-error mt-4" role="alert">{{ configurationError }} <AppLink href="/surprise-packages" class="font-bold underline">Review selection</AppLink></p><p v-else-if="!hasShippableItems" class="field-error mt-4">Your bag is empty. Add a gift or choose a surprise package first.</p>
+                        <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2">← Back</button><button type="button" class="btn-gold" :disabled="submitting || quoting || !canSubmit || (!previewMode && !quoteCurrent)" @click="submitOrder">{{ submitting ? 'Preparing checkout…' : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }} →</button></div>
                     </div>
                 </div>
 
@@ -391,23 +416,25 @@ async function submitOrder(): Promise<void> {
                     <div class="checkout-summary mt-4 space-y-4">
                         <section v-if="state.items.length" aria-labelledby="checkout-gifts-heading">
                             <h3 id="checkout-gifts-heading" class="mb-2 text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Gifts & options</h3>
-                            <div class="space-y-3"><div v-for="(item, index) in state.items" :key="item.key" class="flex gap-3 rounded-xl bg-cream/45 p-3"><div class="relative shrink-0"><img :src="item.product.image" :alt="item.product.name" class="h-16 w-16 rounded-lg object-cover" /><span class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald text-[10px] text-white">{{ item.quantity }}</span></div><div class="min-w-0 flex-1"><p class="text-xs font-bold leading-tight text-emerald-dark">{{ item.product.name }}</p><p class="mt-1 text-[10px] text-charcoal/40">{{ item.product.category }}</p><ul v-if="itemOptions(item).length" class="mt-1.5 space-y-0.5 text-[10px] leading-4 text-gold-dark"><li v-for="option in itemOptions(item)" :key="option">✓ {{ option }}</li></ul></div><span class="text-[11px] font-semibold">{{ formatMoney(itemTotal(index, unitPrice(item) * item.quantity), state.currency) }}</span></div></div>
+                            <div class="space-y-3"><div v-for="(item, index) in state.items" :key="item.key" class="flex gap-3 rounded-xl bg-cream/45 p-3"><div class="relative shrink-0"><img :src="item.product.image" :alt="item.product.name" class="h-16 w-16 rounded-lg object-cover" /><span class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-emerald text-[10px] text-white">{{ item.quantity }}</span></div><div class="min-w-0 flex-1"><p class="text-xs font-bold leading-tight text-emerald-dark">{{ item.product.name }}</p><p class="mt-1 text-[10px] text-charcoal/40">{{ item.product.category }}</p><ul v-if="itemOptions(item).length" class="mt-1.5 space-y-0.5 text-[10px] leading-4 text-gold-dark"><li v-for="option in itemOptions(item)" :key="option">✓ {{ option }}</li></ul></div><div class="flex shrink-0 flex-col items-end justify-between gap-2"><span class="text-[11px] font-semibold">{{ formatMoney(itemTotal(index, unitPrice(item) * item.quantity), state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" :aria-label="`Remove ${item.product.name}`" @click="removeItem(item.key)">Remove</button></div></div></div>
                         </section>
 
                         <section v-if="selectedPackage" class="rounded-xl border border-gold/25 bg-gold/5 p-3" aria-labelledby="checkout-package-heading">
-                            <div class="flex items-start justify-between gap-3"><div><p id="checkout-package-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3></div><span class="text-[11px] font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span></div>
+                            <div class="flex items-start justify-between gap-3"><div class="min-w-0 flex-1"><p id="checkout-package-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-gold-dark">{{ selectedPackage.tier }} package</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedPackage.name }}</h3></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-bold text-emerald-dark">{{ formatMoney(packageFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" aria-label="Remove package and dependent artist and add-ons" title="Also removes the dependent artist and add-ons" @click="removePackage">Remove package</button></div></div>
                             <p class="mt-1 text-[10px] leading-4 text-charcoal/50">{{ selectedPackage.tagline }}</p>
+                            <p class="mt-1 text-[10px] leading-4 text-charcoal/45">Removing the package also removes its dependent artist and add-ons.</p>
                             <ul v-if="selectedPackage.includedServices.length" class="mt-2 grid gap-1 text-[10px] leading-4 text-charcoal/55"><li v-for="service in selectedPackage.includedServices" :key="service">✓ {{ service }}</li></ul>
                         </section>
 
                         <section v-if="selectedAddons.length" aria-labelledby="checkout-addons-heading">
                             <h3 id="checkout-addons-heading" class="mb-2 text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">Selected add-ons ({{ selectedAddons.length }})</h3>
-                            <div class="space-y-2"><div v-for="addon in selectedAddons" :key="addon.id" class="flex items-start justify-between gap-3 rounded-lg border border-charcoal/10 px-3 py-2"><div><p class="text-xs font-bold text-emerald-dark">✓ {{ addon.name }}</p><p class="mt-0.5 text-[10px] leading-4 text-charcoal/45">{{ addon.description }}</p></div><span class="shrink-0 text-[11px] font-bold text-gold-dark">+ {{ formatMoney(addonPrice(addon.id, state.currency === 'USD' ? addon.priceUsd : addon.priceEtb), state.currency) }}</span></div></div>
+                            <div class="space-y-2"><div v-for="addon in selectedAddons" :key="addon.id" class="flex items-start justify-between gap-3 rounded-lg border border-charcoal/10 px-3 py-2"><div class="min-w-0 flex-1"><p class="text-xs font-bold text-emerald-dark">✓ {{ addon.name }}</p><p class="mt-0.5 text-[10px] leading-4 text-charcoal/45">{{ addon.description }}</p></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-bold text-gold-dark">+ {{ formatMoney(addonPrice(addon.id, state.currency === 'USD' ? addon.priceUsd : addon.priceEtb), state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" :aria-label="`Remove ${addon.name}`" @click="removeAddon(addon.id)">Remove</button></div></div></div>
                         </section>
 
                         <section v-if="selectedArtist" class="rounded-xl border border-charcoal/10 bg-cream/55 p-3" aria-labelledby="checkout-artist-heading">
-                            <div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Artist & requested service</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><span class="shrink-0 text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span></div>
+                            <div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">Artist & requested service</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" :aria-label="`Remove ${selectedArtist.name}`" @click="removeArtist">Remove artist</button></div></div>
                             <dl class="mt-3 space-y-1.5 border-t border-charcoal/10 pt-2 text-[11px] leading-4"><div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Service</dt><dd class="min-w-0 break-words font-semibold text-charcoal/70">{{ state.config.artistService || 'Service to be confirmed' }}</dd></div><div v-if="form.deliveryDate" class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">Date</dt><dd class="text-charcoal/70">{{ form.deliveryDate }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div></dl>
+                            <AppLink href="/surprise-packages" class="mt-3 inline-block text-[10px] font-bold text-gold-dark underline underline-offset-4">Change artist, service, or package →</AppLink>
                         </section>
 
                         <section v-if="hasDeliveryDetails" class="rounded-xl border border-charcoal/10 p-3" aria-labelledby="checkout-delivery-heading">
@@ -423,13 +450,15 @@ async function submitOrder(): Promise<void> {
                             </dl>
                             <blockquote v-if="form.giftMessage" class="mt-3 rounded-lg bg-gold/5 p-3 text-[11px] leading-5 text-charcoal/65"><span class="mb-1 block text-[9px] font-bold uppercase tracking-wider text-gold-dark">Gift message</span><p class="whitespace-pre-wrap break-words font-display text-base italic">“{{ form.giftMessage }}”</p></blockquote>
                         </section>
-                        <p v-if="!state.items.length && !selectedPackage && !selectedArtist && !selectedAddons.length" class="rounded-lg bg-cream/60 p-4 text-center text-xs leading-5 text-charcoal/50">Your selected gifts, packages, artist services, and add-ons will appear here.</p>
+                        <div v-if="!selectionCount" class="rounded-lg bg-cream/60 p-4 text-center text-xs leading-5 text-charcoal/50"><p>Your bag is empty. Gifts and surprise services will appear here together.</p><div class="mt-3 flex flex-wrap justify-center gap-3"><AppLink href="/products" class="font-bold text-gold-dark underline underline-offset-4">Explore gifts</AppLink><AppLink href="/surprise-packages" class="font-bold text-gold-dark underline underline-offset-4">Plan a surprise</AppLink></div></div>
                     </div>
 
-                    <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span>{{ quoting ? 'Updating exact server total…' : quoteCurrent ? '✓ Server-verified total' : previewMode ? 'Preview estimate' : 'Estimated until server quote arrives' }}</span><span>{{ state.currency }}</span></div>
-                    <p v-if="quoteError" class="field-error mt-3" role="alert">{{ quoteError }}</p>
+                    <ClearBagButton v-if="selectionCount" class="mt-4 flex justify-end" @cleared="handleBagCleared" />
+                    <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="configurationError ? 'bg-red-50 text-red-700' : quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span>{{ configurationError ? 'Selection needs attention' : quoting ? 'Updating exact server total…' : quoteCurrent ? '✓ Server-verified total' : previewMode ? 'Preview estimate' : 'Estimated until server quote arrives' }}</span><span>{{ state.currency }}</span></div>
+                    <p v-if="configurationError" class="field-error mt-3" role="alert">{{ configurationError }} <AppLink href="/surprise-packages" class="font-bold underline">Review selection</AppLink></p>
+                    <p v-else-if="quoteError" class="field-error mt-3" role="alert">{{ quoteError }}</p>
                     <div class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>Gifts subtotal ({{ itemCount }})</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>Package total</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedArtist" class="flex justify-between gap-3 text-charcoal/55"><span>Artist total</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div v-if="selectedAddons.length" class="flex justify-between gap-3 text-charcoal/55"><span>Add-ons total ({{ selectedAddons.length }})</span><span>{{ formatMoney(addonsFee, state.currency) }}</span></div><div class="flex justify-between text-charcoal/55"><span>Delivery</span><span>{{ formatMoney(deliveryFee, state.currency) }}</span></div></div>
-                    <div class="mt-4 flex items-end justify-between border-t border-charcoal/10 pt-4"><div><span class="text-sm font-bold text-emerald-dark">Total</span><p class="mt-1 text-[10px] text-charcoal/40">Including every selected service</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div>
+                    <div class="mt-4 flex items-end justify-between border-t border-charcoal/10 pt-4"><div><span class="text-sm font-bold text-emerald-dark">Selection total</span><p class="mt-1 text-[10px] text-charcoal/40">Gifts, services, add-ons, and delivery</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div>
                     <div class="mt-4 flex items-center justify-center gap-2 rounded-lg bg-cream/60 py-2.5 text-[10px] font-semibold text-charcoal/50"><span class="text-emerald">◇</span>{{ demoPayment ? 'Local simulator · never a real charge' : 'SSL secured · Chapa encrypted checkout' }}</div>
                 </aside>
             </div>

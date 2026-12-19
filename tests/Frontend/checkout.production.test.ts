@@ -242,6 +242,107 @@ describe('production checkout server quotes', () => {
         expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Tab Scoped Buyer');
     });
 
+    it('removes selection lines and confirms Clear bag without erasing personal drafts', async () => {
+        const shop = useShop();
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        shop.state.config = {
+            packageSlug: 'vip-surprise', addonIds: [1, 3], artistId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        };
+        await mountCheckout();
+        const aside = () => host.querySelector('aside')!;
+        const remove = async (label: string) => {
+            const button = [...aside().querySelectorAll<HTMLButtonElement>('button')]
+                .find((candidate) => candidate.getAttribute('aria-label') === label)!;
+            expect(button, label).toBeDefined();
+            button.click();
+            await nextTick();
+        };
+
+        await remove('Remove Chocolate Gift Box');
+        expect(shop.state.items).toHaveLength(0);
+        await remove('Remove Handwritten Greeting Card');
+        expect(shop.state.config.addonIds).toEqual([3]);
+        await remove('Remove package and dependent artist and add-ons');
+        expect(shop.state.config).toEqual({
+            packageSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate,
+        });
+        expect(shop.selectionCount.value).toBe(0);
+        expect(aside().textContent).toContain('Your bag is empty');
+
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        shop.state.config.packageSlug = 'standard-surprise';
+        shop.state.config.addonIds = [1];
+        await flush();
+        const buyer = host.querySelector<HTMLInputElement>('#buyer-name')!;
+        buyer.value = 'Keep This Draft';
+        buyer.dispatchEvent(new Event('input'));
+        await flush();
+        expect(shop.selectionCount.value).toBe(3);
+
+        const clearButton = () => [...aside().querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.trim() === 'Clear bag')!;
+        clearButton().click();
+        await nextTick();
+        expect(aside().textContent).toContain('Entered contact and delivery details will be kept');
+        const cancel = [...aside().querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.trim() === 'Cancel')!;
+        cancel.click();
+        await nextTick();
+        expect(shop.selectionCount.value).toBe(3);
+
+        clearButton().click();
+        await nextTick();
+        const confirm = [...aside().querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.trim() === 'Yes, clear bag')!;
+        confirm.click();
+        await flush();
+
+        expect(shop.selectionCount.value).toBe(0);
+        expect(shop.state.config.deliveryDate).toBe(deliveryDate);
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Keep This Draft');
+        expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!).buyerName).toBe('Keep This Draft');
+        expect(aside().textContent).toContain('Your bag is empty');
+    });
+
+    it('disables checkout when a required artist is removed', async () => {
+        const shop = useShop();
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        shop.state.config = {
+            packageSlug: 'vip-surprise', addonIds: [1], artistId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        };
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
+            buyerName: 'Valid Buyer', buyerEmail: 'valid@example.com', buyerPhone: '+251911000000',
+            recipientName: 'Valid Recipient', recipientPhone: '+251922000000',
+            address: '24 Valid Avenue', deliveryDate, deliveryTimeWindow: '10:00 - 12:00',
+        }));
+        await mountCheckout();
+        const removeArtist = [...host.querySelector('aside')!.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.getAttribute('aria-label') === 'Remove Teddy Afa')!;
+        removeArtist.click();
+        await nextTick();
+
+        expect(shop.state.config.artistId).toBeNull();
+        expect(host.querySelector('aside')!.textContent).toContain('Choose an artist for the VIP Surprise');
+        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
+        continueButton.click();
+        await nextTick();
+        const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
+        reviewButton.click();
+        await nextTick();
+
+        expect(host.textContent).toContain('One last look');
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(true);
+        await vi.advanceTimersByTimeAsync(250);
+        await flush();
+        expect(deferredQuotes).toHaveLength(1);
+        expect(host.textContent).toContain('Review selection');
+    });
+
     it('discards a late older-currency response after the buyer mode changes', async () => {
         await mountCheckout();
         const abroad = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Buying from abroad'))!;

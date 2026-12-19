@@ -6,7 +6,7 @@ import GoldenAmbiance from '@/Components/UI/GoldenAmbiance.vue';
 import { pageProps } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
 
-const { state, itemCount, toggleCurrency } = useShop();
+const { state, selectionCount, toggleCurrency } = useShop();
 const scrolled = ref(false);
 const authenticated = computed(() => previewMode || !!pageProps().auth?.user);
 const accountHref = computed(() => authenticated.value ? '/dashboard' : '/login');
@@ -45,7 +45,7 @@ const links = [
                 <button class="icon-btn header-icon hidden sm:inline-flex" aria-label="Search gifts" @click="state.searchOpen = true"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="m20 20-4-4"/></svg></button>
                 <button class="icon-btn header-icon px-2 text-[11px] font-bold" :aria-label="`Switch currency, currently ${state.currency}`" @click="toggleCurrency">{{ state.currency }}</button>
                 <AppLink :href="accountHref" class="icon-btn header-icon hidden md:inline-flex" :aria-label="authenticated ? 'My account' : 'Login'"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path stroke-linecap="round" d="M4 21c.7-5 3.4-7 8-7s7.3 2 8 7"/></svg></AppLink>
-                <button class="icon-btn header-icon" aria-label="Open shopping bag" @click="state.cartOpen = true"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path d="M5 8h14l-1 13H6L5 8Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></svg><span v-if="itemCount" class="absolute right-0 top-0 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-gold px-1 text-[10px] font-bold text-emerald-dark">{{ itemCount }}</span></button>
+                <button class="icon-btn header-icon" aria-label="Open shopping bag" @click="state.cartOpen = true"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path d="M5 8h14l-1 13H6L5 8Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></svg><span v-if="selectionCount" class="absolute right-0 top-0 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-gold px-1 text-[10px] font-bold text-emerald-dark">{{ selectionCount }}</span></button>
                 <button class="icon-btn header-icon lg:hidden" :aria-label="state.menuOpen ? 'Close menu' : 'Open menu'" :aria-expanded="state.menuOpen" @click="state.menuOpen = !state.menuOpen"><svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path v-if="!state.menuOpen" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/><path v-else stroke-linecap="round" d="m6 6 12 12M18 6 6 18"/></svg></button>
             </div>
         </div>

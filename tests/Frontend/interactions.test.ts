@@ -47,13 +47,13 @@ describe('storefront interactions', () => {
         const optionButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('24 Roses'))!;
         optionButton.click();
         await nextTick();
-        const addButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Add to Gift Bag'))!;
+        const addButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Add gift only'))!;
         addButton.click();
         await nextTick();
         const shop = useShop();
         expect(shop.state.items).toHaveLength(1);
         expect(shop.subtotal.value).toBe(2150);
-        expect(document.body.textContent).toContain('Your Gift Bag');
+        expect(document.body.textContent).toContain('Your Bag');
     });
 
     it('filters the catalog from the search field', async () => {
