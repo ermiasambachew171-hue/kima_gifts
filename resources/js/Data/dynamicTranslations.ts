@@ -184,4 +184,9 @@ export const dynamicTranslations: Record<string, string> = {
     "Friend": "ጓደኛ",
     "Send anonymously": "ስም ሳይገለጥ ላክ",
     "Our Promise": "የእኛ ቃል",
+    "Quantity for {name}": "የ{name} ብዛት",
+    "Scroll {attribute} options for {product} left": "የ{product} {attribute} አማራጮችን ወደ ግራ ያንሸራትቱ",
+    "Scroll {attribute} options for {product} right": "የ{product} {attribute} አማራጮችን ወደ ቀኝ ያንሸራትቱ",
+    "{count} item": "{count} ዕቃ",
+    "{count} items": "{count} ዕቃዎች",
 };

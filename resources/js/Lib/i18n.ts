@@ -37,6 +37,7 @@ const amharic: Record<string, string> = {
     'Switch to Amharic': 'ወደ አማርኛ ቀይር',
     'Switch to English': 'ወደ እንግሊዝኛ ቀይር',
     'Language': 'ቋንቋ',
+    'Currency and language': 'ምንዛሪ እና ቋንቋ',
     'English': 'እንግሊዝኛ',
     'Amharic': 'አማርኛ',
     'Switch currency, currently {currency}': 'ምንዛሪ ቀይር፣ አሁን {currency}',

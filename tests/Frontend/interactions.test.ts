@@ -36,12 +36,22 @@ beforeEach(() => {
     shop.state.menuOpen = false;
 });
 
-afterEach(() => { setLocale('en'); app?.unmount(); app = undefined; host.remove(); });
+afterEach(() => {
+    setLocale('en');
+    app?.unmount();
+    app = undefined;
+    host.remove();
+    vi.unstubAllGlobals();
+});
 async function mount(component: unknown, path: string) {
     window.history.pushState({}, '', path);
     app = createApp(component as never);
     app.mount(host);
     await nextTick();
+}
+
+function giftCard(id: number): HTMLElement {
+    return host.querySelector<HTMLElement>(`article.gift-card[data-product-id="${id}"]`)!;
 }
 
 describe('storefront interactions', () => {
@@ -183,19 +193,20 @@ describe('storefront interactions', () => {
         await mount(SurprisePackages, '/surprise-packages');
         const giftArticle = () => [...host.querySelectorAll<HTMLElement>('article')]
             .find((article) => article.textContent?.includes('Red Rose Gift Box'))!;
-        const choose = async (selectIndex: number, label: string) => {
-            const select = giftArticle().querySelectorAll<HTMLElement>('.app-select')[selectIndex]!;
-            select.querySelector<HTMLElement>('.multiselect-wrapper')!.click();
-            await nextTick();
-            const option = [...document.body.querySelectorAll<HTMLElement>('.multiselect-option')]
+        const choose = async (label: string) => {
+            const option = [...giftArticle().querySelectorAll<HTMLButtonElement>('.gift-option-chip')]
                 .find((item) => item.textContent?.includes(label))!;
             option.click();
             await nextTick();
+            expect(option.getAttribute('aria-pressed')).toBe('true');
         };
-        await choose(0, '24 Roses');
-        await choose(1, 'Luxury Gold');
-        const add = [...giftArticle().querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.includes('Add gift'))!;
+        await choose('24 Roses');
+        await choose('Luxury Gold');
+        expect(giftArticle().querySelectorAll('.app-select')).toHaveLength(0);
+        expect(giftArticle().textContent).toContain('+ETB 500');
+        expect(giftArticle().textContent).toContain('+ETB 350');
+        const add = giftArticle().querySelector<HTMLButtonElement>('.gift-card__add')!;
+        expect(add.textContent).toContain('Add to Bag');
         add.click();
         await nextTick();
 
@@ -218,22 +229,138 @@ describe('storefront interactions', () => {
         expect(host.textContent).toContain('ETB 3,250');
     });
 
-    it('keeps gift options, quantity, and add action together in one control rail', async () => {
+    it('renders product cards with default option chips, quantity, and add actions', async () => {
         await mount(SurprisePackages, '/surprise-packages');
-        const cake = [...host.querySelectorAll<HTMLElement>('article.gift-editor')]
-            .find((article) => article.textContent?.includes('Celebration Birthday Cake'))!;
-        const rail = cake.querySelector<HTMLElement>(':scope > .gift-editor__controls')!;
+        const cake = giftCard(3);
+        const rows = cake.querySelectorAll<HTMLElement>('.gift-option-row');
 
-        expect(rail).not.toBeNull();
-        expect(rail.querySelectorAll(':scope > .gift-editor__attribute')).toHaveLength(2);
-        expect(rail.querySelectorAll(':scope > .app-select')).toHaveLength(0);
-        expect(rail.querySelectorAll('.gift-editor__attribute .app-select')).toHaveLength(2);
-        expect(rail.querySelector(':scope > .gift-editor__quantity')).not.toBeNull();
-        expect(rail.querySelector(':scope > .gift-editor__add')?.textContent).toContain('Add gift');
-        expect(rail.textContent).toContain('Cake Flavor');
-        expect(rail.textContent).toContain('Size');
-        expect(rail.textContent).toContain('Quantity');
+        expect(cake.querySelector('.gift-card__media img')).not.toBeNull();
+        expect(cake.querySelector('.gift-card__description')?.textContent).toContain('Ivory cream');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.querySelectorAll('.gift-option-chip')).toHaveLength(3);
+        expect(rows[1]!.querySelectorAll('.gift-option-chip')).toHaveLength(2);
+        expect(cake.querySelectorAll('.app-select')).toHaveLength(0);
+        expect(rows[0]!.querySelector('.gift-option-chip[aria-pressed="true"]')?.getAttribute('data-option-id')).toBe('2011');
+        expect(rows[1]!.querySelector('.gift-option-chip[aria-pressed="true"]')?.getAttribute('data-option-id')).toBe('2021');
+        expect(rows[0]!.textContent).toContain('Cake Flavor');
+        expect(rows[1]!.textContent).toContain('Size');
+        expect(cake.querySelector('.gift-quantity output')?.getAttribute('aria-label')).toBe('Quantity for Celebration Birthday Cake');
+        expect(cake.querySelector('.gift-card__add')?.textContent).toContain('Add to Bag');
         expect(host.querySelector('.order-summary')).not.toBeNull();
+    });
+
+    it('scrolls each overflowing option rail independently with accessible chevrons', async () => {
+        let notifyResize: (() => void) | undefined;
+        vi.stubGlobal('ResizeObserver', class {
+            constructor(callback: () => void) { notifyResize = callback; }
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        });
+        await mount(SurprisePackages, '/surprise-packages');
+        const rows = [...giftCard(3).querySelectorAll<HTMLElement>('.gift-option-row')];
+        const positions = [0, 0];
+        rows.forEach((row, index) => {
+            const rail = row.querySelector<HTMLElement>('.gift-option-row__rail')!;
+            Object.defineProperties(rail, {
+                clientWidth: { configurable: true, value: 100 },
+                scrollWidth: { configurable: true, value: 260 },
+                scrollLeft: {
+                    configurable: true,
+                    get: () => positions[index],
+                    set: (value: number) => { positions[index] = value; },
+                },
+            });
+        });
+        notifyResize?.();
+        await nextTick();
+
+        const firstRail = rows[0]!.querySelector<HTMLElement>('.gift-option-row__rail')!;
+        const secondRail = rows[1]!.querySelector<HTMLElement>('.gift-option-row__rail')!;
+        const firstRight = rows[0]!.querySelector<HTMLButtonElement>('button[aria-label="Scroll Cake Flavor options for Celebration Birthday Cake right"]')!;
+        const secondRight = rows[1]!.querySelector<HTMLButtonElement>('button[aria-label="Scroll Size options for Celebration Birthday Cake right"]')!;
+        expect(firstRight.disabled).toBe(false);
+        expect(secondRight.disabled).toBe(false);
+
+        firstRight.click();
+        await nextTick();
+        expect(firstRail.scrollLeft).toBe(120);
+        expect(secondRail.scrollLeft).toBe(0);
+        expect(rows[0]!.querySelector<HTMLButtonElement>('button[aria-label$="left"]')!.disabled).toBe(false);
+
+        firstRight.click();
+        await nextTick();
+        expect(firstRail.scrollLeft).toBe(160);
+        expect(firstRight.disabled).toBe(true);
+        expect(secondRail.scrollLeft).toBe(0);
+        secondRight.click();
+        await nextTick();
+        expect(secondRail.scrollLeft).toBe(120);
+        expect(firstRail.scrollLeft).toBe(160);
+    });
+
+    it('updates gift quantity with the stepper and resets it after adding to the bag', async () => {
+        await mount(SurprisePackages, '/surprise-packages');
+        const card = giftCard(4);
+        const output = card.querySelector<HTMLOutputElement>('.gift-quantity output')!;
+        const decrease = card.querySelector<HTMLButtonElement>('button[aria-label="Decrease Chocolate Gift Box quantity"]')!;
+        const increase = card.querySelector<HTMLButtonElement>('button[aria-label="Increase Chocolate Gift Box quantity"]')!;
+        expect(output.textContent).toBe('1');
+        expect(decrease.disabled).toBe(true);
+
+        increase.click();
+        await nextTick();
+        expect(output.textContent).toBe('2');
+        expect(decrease.disabled).toBe(false);
+        decrease.click();
+        await nextTick();
+        expect(output.textContent).toBe('1');
+        increase.click();
+        await nextTick();
+        card.querySelector<HTMLButtonElement>('.gift-card__add')!.click();
+        await nextTick();
+
+        expect(useShop().state.items[0]!.quantity).toBe(2);
+        expect(output.textContent).toBe('1');
+    });
+
+    it('sorts and searches the responsive gift card listing', async () => {
+        await mount(SurprisePackages, '/surprise-packages');
+        const names = () => [...host.querySelectorAll<HTMLElement>('.gift-card__title')].map((title) => title.textContent);
+        expect(names()[0]).toBe('Red Rose Gift Box');
+        const sort = host.querySelector<HTMLSelectElement>('.gift-sort__select')!;
+        sort.value = 'price-low';
+        sort.dispatchEvent(new Event('change'));
+        await nextTick();
+        expect(names()[0]).toBe('Cuddly Teddy Bear');
+        expect(names()).toHaveLength(8);
+
+        const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+        search.value = 'cake';
+        search.dispatchEvent(new Event('input'));
+        await nextTick();
+        expect(names()).toEqual(['Celebration Birthday Cake']);
+        expect(host.textContent).toContain('1 item');
+    });
+
+    it('keeps Amharic card labels and canonical option IDs together', async () => {
+        await mount(SurprisePackages, '/surprise-packages');
+        setLocale('am');
+        await nextTick();
+        const card = giftCard(1);
+        expect(card.querySelector('.gift-card__title')?.textContent).toBe('የቀይ ሮዝ ስጦታ ሳጥን');
+        expect(card.querySelector('.gift-card__add')?.textContent).toContain('ወደ ቦርሳ አክል');
+        const option = [...card.querySelectorAll<HTMLButtonElement>('.gift-option-chip')]
+            .find((button) => button.textContent?.includes('ሃያ አራት ሮዝ'))!;
+        option.click();
+        await nextTick();
+        card.querySelector<HTMLButtonElement>('.gift-card__add')!.click();
+        await nextTick();
+
+        const item = useShop().state.items[0]!;
+        expect(item.selectedOptions).toEqual({ 101: 1012, 102: 1021 });
+        expect(item.product.id).toBe(1);
+        expect(useShop().unitPrice(item)).toBe(2150);
     });
 
     it('caps gift quantities across the bag and supports removal from the picker', async () => {
@@ -245,21 +372,17 @@ describe('storefront interactions', () => {
             shop.addItem(product, 1, {});
             shop.state.cartOpen = false;
             await mount(SurprisePackages, '/surprise-packages');
-            const article = () => [...host.querySelectorAll<HTMLElement>('article')]
-                .find((item) => item.textContent?.includes('Chocolate Gift Box'))!;
+            const article = () => giftCard(4);
             expect(article().textContent).toContain('1 remaining · 2 total');
-            const increase = [...article().querySelectorAll<HTMLButtonElement>('button')]
-                .find((button) => button.getAttribute('aria-label') === 'Increase gift quantity')!;
+            const increase = article().querySelector<HTMLButtonElement>('button[aria-label="Increase Chocolate Gift Box quantity"]')!;
             expect(increase.disabled).toBe(true);
 
-            const add = [...article().querySelectorAll<HTMLButtonElement>('button')]
-                .find((button) => button.textContent?.includes('Add gift'))!;
+            const add = article().querySelector<HTMLButtonElement>('.gift-card__add')!;
             add.click();
             await nextTick();
             expect(shop.state.items[0]!.quantity).toBe(2);
             expect(article().textContent).toContain('0 remaining · 2 total');
-            expect([...article().querySelectorAll<HTMLButtonElement>('button')]
-                .find((button) => button.textContent?.includes('Add gift'))!.disabled).toBe(true);
+            expect(article().querySelector<HTMLButtonElement>('.gift-card__add')!.disabled).toBe(true);
 
             const remove = [...host.querySelectorAll<HTMLButtonElement>('button')]
                 .find((button) => button.getAttribute('aria-label') === 'Remove Chocolate Gift Box')!;

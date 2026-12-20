@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { CalendarDays, Check, Gift, Minus, PackageOpen, Plus, ShieldCheck, UserRound, X } from 'lucide-vue-next';
+import IconLabel from '@/Components/UI/IconLabel.vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Gift, Minus, PackageOpen, Plus, ShieldCheck, UserRound, X } from 'lucide-vue-next';
 import {
     addons, artists, artistServiceOptions, localizedProduct, packages, productSearchText, products,
 } from '@/Lib/data';
@@ -14,7 +15,7 @@ import { previewMode } from '@/Lib/environment';
 import { formatMoney, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
 import { applyPackageSelection } from '@/Lib/selection';
 import { useShop } from '@/Stores/useShop';
-import type { Addon, Artist, CartQuoteItem, CartTotals, Currency, Product, SurprisePackage } from '@/Types';
+import type { Addon, Artist, CartQuoteItem, CartTotals, Currency, Product, ProductAttributeOption, SurprisePackage } from '@/Types';
 
 const props = withDefaults(defineProps<{
     quoteItems?: CartQuoteItem[];
@@ -48,14 +49,21 @@ const addonCatalog = computed(() => props.catalogAddons ?? addons());
 const artistCatalog = computed(() => props.catalogArtists ?? artists());
 const giftSearch = ref('');
 const giftCategory = ref('all');
+const giftSort = ref('popular');
 const giftError = ref('');
 const giftNotice = ref('');
 const giftErrorReplacements = ref<Record<string, TranslationReplacement>>({});
 const giftNoticeReplacements = ref<Record<string, TranslationReplacement>>({});
 const giftOptions = reactive<Record<number, Record<string, number>>>({});
 const giftQuantities = reactive<Record<number, number>>({});
-const giftRailOverflow = reactive<Record<number, boolean>>({});
-const giftRailElements = new Map<number, HTMLElement>();
+interface GiftRailState {
+    overflow: boolean;
+    backward: boolean;
+    forward: boolean;
+}
+const giftRailOverflow = reactive<Record<string, GiftRailState>>({});
+const giftRailElements = new Map<string, HTMLElement>();
+const giftRailRefHandlers = new Map<string, (element: unknown) => void>();
 let giftRailObserver: ResizeObserver | undefined;
 const availableProducts = computed(() => productCatalog.value.filter((product) => product.stock > 0));
 const categoryOptions = computed<SelectOption[]>(() => [
@@ -63,11 +71,24 @@ const categoryOptions = computed<SelectOption[]>(() => [
     ...[...new Map(availableProducts.value.map((product) => [product.categorySlug, product.category])).entries()]
         .map(([value, label]) => ({ label, value })),
 ]);
-const filteredProducts = computed(() => availableProducts.value.filter((product) => {
-    const matchesCategory = giftCategory.value === 'all' || product.categorySlug === giftCategory.value;
+const giftSortOptions = [
+    { label: 'Popularity', value: 'popular' },
+    { label: 'Price: low to high', value: 'price-low' },
+    { label: 'Price: high to low', value: 'price-high' },
+    { label: 'Highest rated', value: 'rating' },
+];
+const filteredProducts = computed(() => {
     const search = giftSearch.value.trim().toLowerCase();
-    return matchesCategory && (!search || `${productSearchText(product)} ${product.shortDescription}`.toLowerCase().includes(search));
-}));
+    return availableProducts.value.filter((product) => {
+        const matchesCategory = giftCategory.value === 'all' || product.categorySlug === giftCategory.value;
+        return matchesCategory && (!search || `${productSearchText(product)} ${product.shortDescription}`.toLowerCase().includes(search));
+    }).sort((a, b) => {
+        if (giftSort.value === 'price-low') return productPrice(a, state.currency) - productPrice(b, state.currency);
+        if (giftSort.value === 'price-high') return productPrice(b, state.currency) - productPrice(a, state.currency);
+        if (giftSort.value === 'rating') return b.rating - a.rating || b.reviews - a.reviews;
+        return b.reviews - a.reviews || b.rating - a.rating || a.id - b.id;
+    });
+});
 const displayItems = computed(() => state.items.map((item) => ({ ...item, product: localizedProduct(item.product) })));
 const serverQuote = ref<CartTotals | null>(null);
 const quoting = ref(false);
@@ -139,37 +160,107 @@ function money(value: number): string {
     return formatMoney(value, displayQuote.value.currency);
 }
 
-function updateGiftRailOverflow(productId: number): void {
-    const rail = giftRailElements.get(productId);
-    if (rail) giftRailOverflow[productId] = rail.scrollWidth > rail.clientWidth + 1;
+function giftRailKey(productId: number, attributeId: number): string {
+    return `${productId}:${attributeId}`;
 }
 
-function setGiftRailRef(element: unknown, productId: number): void {
-    const previous = giftRailElements.get(productId);
-    if (previous === element) {
-        updateGiftRailOverflow(productId);
+function updateGiftRailOverflow(key: string): void {
+    const rail = giftRailElements.get(key);
+    if (!rail) {
+        delete giftRailOverflow[key];
         return;
     }
-    if (previous) giftRailObserver?.unobserve(previous);
-    if (typeof HTMLElement !== 'undefined' && element instanceof HTMLElement) {
-        giftRailElements.set(productId, element);
-        giftRailObserver?.observe(element);
-        updateGiftRailOverflow(productId);
-    } else {
-        giftRailElements.delete(productId);
-        delete giftRailOverflow[productId];
+    const maximum = Math.max(0, rail.scrollWidth - rail.clientWidth);
+    const next = {
+        overflow: maximum > 1,
+        backward: rail.scrollLeft > 1,
+        forward: rail.scrollLeft < maximum - 1,
+    };
+    const current = giftRailOverflow[key];
+    if (current && current.overflow === next.overflow && current.backward === next.backward && current.forward === next.forward) return;
+    giftRailOverflow[key] = next;
+}
+
+function unobserveGiftRail(rail: HTMLElement): void {
+    giftRailObserver?.unobserve(rail);
+    const track = rail.firstElementChild;
+    if (track instanceof HTMLElement) giftRailObserver?.unobserve(track);
+}
+
+function observeGiftRail(rail: HTMLElement): void {
+    giftRailObserver?.observe(rail);
+    const track = rail.firstElementChild;
+    if (track instanceof HTMLElement) giftRailObserver?.observe(track);
+}
+
+function setGiftRailRef(element: unknown, key: string): void {
+    const previous = giftRailElements.get(key);
+    if (previous === element) {
+        updateGiftRailOverflow(key);
+        return;
     }
+    if (previous) unobserveGiftRail(previous);
+    if (typeof HTMLElement !== 'undefined' && element instanceof HTMLElement) {
+        giftRailElements.set(key, element);
+        observeGiftRail(element);
+        updateGiftRailOverflow(key);
+    } else {
+        giftRailElements.delete(key);
+        delete giftRailOverflow[key];
+    }
+}
+
+function giftRailRef(key: string): (element: unknown) => void {
+    const existing = giftRailRefHandlers.get(key);
+    if (existing) return existing;
+    const handler = (element: unknown) => setGiftRailRef(element, key);
+    giftRailRefHandlers.set(key, handler);
+    return handler;
+}
+
+function scrollGiftOptions(key: string, direction: -1 | 1): void {
+    const rail = giftRailElements.get(key);
+    if (!rail) return;
+    const maximum = Math.max(0, rail.scrollWidth - rail.clientWidth);
+    const distance = Math.max(120, rail.clientWidth * 0.8);
+    rail.scrollLeft = Math.max(0, Math.min(maximum, rail.scrollLeft + direction * distance));
+    updateGiftRailOverflow(key);
+}
+
+function selectGiftOption(productId: number, attributeId: number, optionId: number): void {
+    defaultOptions(productId)[attributeId] = optionId;
+    giftError.value = '';
+    giftNotice.value = '';
+    const key = giftRailKey(productId, attributeId);
+    void nextTick(() => updateGiftRailOverflow(key));
+}
+
+function optionSurcharge(option: ProductAttributeOption): number {
+    return state.currency === 'USD' ? option.extraPriceUsd : option.extraPriceEtb;
+}
+
+function hasOptionSurcharge(option: ProductAttributeOption): boolean {
+    return Boolean(option.extraPriceEtb || option.extraPriceUsd);
+}
+
+function updateAllGiftRails(): void {
+    giftRailElements.forEach((_, key) => updateGiftRailOverflow(key));
 }
 
 onMounted(() => {
     if (typeof ResizeObserver !== 'undefined') {
-        giftRailObserver = new ResizeObserver(() => {
-            giftRailElements.forEach((_, productId) => updateGiftRailOverflow(productId));
-        });
+        giftRailObserver = new ResizeObserver(updateAllGiftRails);
     }
-    giftRailElements.forEach((rail, productId) => {
-        giftRailObserver?.observe(rail);
-        updateGiftRailOverflow(productId);
+    giftRailElements.forEach((rail) => observeGiftRail(rail));
+    void nextTick(updateAllGiftRails);
+});
+
+watch([giftSearch, giftCategory, giftSort], () => {
+    void nextTick(() => {
+        giftRailElements.forEach((rail, key) => {
+            rail.scrollLeft = 0;
+            updateGiftRailOverflow(key);
+        });
     });
 });
 
@@ -399,6 +490,7 @@ onBeforeUnmount(() => {
     if (timer) window.clearTimeout(timer);
     giftRailObserver?.disconnect();
     giftRailElements.clear();
+    giftRailRefHandlers.clear();
 });
 
 function validate(): boolean {
@@ -482,34 +574,98 @@ defineExpose({ validate });
                         </div>
                         <span class="shrink-0 rounded-full bg-cream px-3 py-1.5 text-xs font-bold text-emerald-dark">{{ state.items.length }} {{ t(state.items.length === 1 ? 'gift line' : 'gift lines') }}</span>
                     </div>
-                    <div class="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+                    <div class="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_220px]">
                         <label><span class="sr-only">{{ t("Search individual gifts") }}</span><input v-model="giftSearch" type="search" class="field" :placeholder="t('Search gifts, flowers, boxes…')" /></label>
                         <AppSelect v-model="giftCategory" :options="categoryOptions" :searchable="false" :aria-label="t('Filter gifts by category')" />
                     </div>
 
-                    <div v-if="filteredProducts.length" class="gift-editor-list mt-5">
-                        <article v-for="product in filteredProducts" :key="product.id" class="gift-editor">
-                            <div class="gift-editor__summary">
-                                <img :src="product.image" :alt="product.name" class="gift-editor__image h-14 w-14 shrink-0 rounded-xl object-cover ring-1 ring-charcoal/10" />
-                                <div class="min-w-0 flex-1"><h4 class="text-sm font-bold leading-5 text-emerald-dark">{{ product.name }}</h4><p class="mt-1 text-[10px] font-semibold uppercase leading-4 tracking-wider text-charcoal/45">{{ product.category }} · {{ remainingStock(product.id) }} {{ t('remaining') }} · {{ product.stock }} {{ t('total') }}</p></div>
-                                <p class="gift-editor__price shrink-0 text-sm font-bold text-gold-dark">{{ formatMoney(state.currency === 'USD' ? product.priceUsd : product.priceEtb, state.currency) }}</p>
+                    <div class="gift-list-toolbar mt-3">
+                        <div class="flex min-w-0 items-baseline gap-2">
+                            <h4 class="font-display text-xl font-semibold text-emerald-dark">{{ t("All Products") }}</h4>
+                            <span class="shrink-0 text-xs text-charcoal/65">{{ t(filteredProducts.length === 1 ? '{count} item' : '{count} items', { count: filteredProducts.length }) }}</span>
+                        </div>
+                        <label class="gift-sort">
+                            <span class="shrink-0 text-xs font-semibold text-charcoal/65">{{ t("Sort:") }}</span>
+                            <span class="relative block min-w-0">
+                                <select v-model="giftSort" class="gift-sort__select" :aria-label="t('Sort:')">
+                                    <option v-for="option in giftSortOptions" :key="option.value" :value="option.value">{{ t(option.label) }}</option>
+                                </select>
+                                <ChevronDown class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal/50" aria-hidden="true" />
+                            </span>
+                        </label>
+                    </div>
+
+                    <div v-if="filteredProducts.length" class="gift-card-grid mt-2">
+                        <article v-for="product in filteredProducts" :key="product.id" class="gift-card gift-editor" :data-product-id="product.id" :aria-labelledby="`gift-product-${product.id}-title`">
+                            <div class="gift-card__media">
+                                <img :src="product.image" :alt="product.name" class="gift-card__image" loading="lazy" />
                             </div>
-                            <div :ref="(element) => setGiftRailRef(element, product.id)" class="gift-editor__controls" role="group" :aria-label="t('Customize {name}', { name: product.name })">
-                                <div v-for="attribute in product.attributes" :key="attribute.id" class="gift-editor__attribute">
-                                    <label class="gift-editor__label" :for="`gift-${product.id}-${attribute.id}`">{{ attribute.name }} <span v-if="attribute.required" class="text-gold-dark">*</span></label>
-                                    <AppSelect :id="`gift-${product.id}-${attribute.id}`" v-model="defaultOptions(product.id)[attribute.id]" :options="attribute.options.map((option) => ({ label: `${option.label}${option.extraPriceEtb || option.extraPriceUsd ? ` (+${formatMoney(state.currency === 'USD' ? option.extraPriceUsd : option.extraPriceEtb, state.currency)})` : ''}`, value: option.id }))" :searchable="false" :placeholder="t('Choose {attribute}', { attribute: attribute.name.toLowerCase() })" />
+                            <div class="gift-card__body">
+                                <div class="gift-card__heading">
+                                    <h4 :id="`gift-product-${product.id}-title`" class="gift-card__title">{{ product.name }}</h4>
+                                    <p class="gift-card__price">{{ formatMoney(productPrice(product, state.currency), state.currency) }}</p>
                                 </div>
-                                <div class="gift-editor__quantity">
-                                    <span class="gift-editor__label">{{ t("Quantity") }}</span>
-                                    <div class="gift-quantity">
-                                        <button type="button" :disabled="(giftQuantities[product.id] ?? 1) <= 1" :aria-label="t('Decrease gift quantity')" @click="giftQuantities[product.id] = Math.max(1, (giftQuantities[product.id] ?? 1) - 1)"><Minus class="h-3.5 w-3.5" /></button>
-                                        <output class="w-7 text-center text-xs font-bold" :aria-label="t('Quantity')">{{ giftQuantities[product.id] ?? 1 }}</output>
-                                        <button type="button" :disabled="(giftQuantities[product.id] ?? 1) >= remainingStock(product.id)" :aria-label="t('Increase gift quantity')" @click="giftQuantities[product.id] = Math.min(remainingStock(product.id), (giftQuantities[product.id] ?? 1) + 1)"><Plus class="h-3.5 w-3.5" /></button>
+                                <p class="gift-card__description">{{ product.shortDescription }}</p>
+                                <p class="gift-card__stock">{{ product.category }} · {{ remainingStock(product.id) }} {{ t('remaining') }} · {{ product.stock }} {{ t('total') }}</p>
+
+                                <div v-if="product.attributes.length" class="gift-card__options" role="group" :aria-label="t('Customize {name}', { name: product.name })">
+                                    <div v-for="attribute in product.attributes" :key="attribute.id" class="gift-option-row">
+                                        <span :id="`gift-${product.id}-${attribute.id}-label`" class="gift-option-row__label">
+                                            {{ attribute.name }}
+                                            <span v-if="attribute.required" class="text-gold-dark" aria-hidden="true">*</span>
+                                            <span v-if="attribute.required" class="sr-only">({{ t('required') }})</span>
+                                        </span>
+                                        <div
+                                            :ref="giftRailRef(giftRailKey(product.id, attribute.id))"
+                                            class="gift-option-row__rail"
+                                            role="group"
+                                            :aria-labelledby="`gift-${product.id}-${attribute.id}-label`"
+                                            @scroll.passive="updateGiftRailOverflow(giftRailKey(product.id, attribute.id))"
+                                        >
+                                            <div class="gift-option-row__track">
+                                                <button
+                                                    v-for="option in attribute.options"
+                                                    :key="option.id"
+                                                    type="button"
+                                                    class="gift-option-chip"
+                                                    :class="defaultOptions(product.id)[attribute.id] === option.id ? 'gift-option-chip--selected' : ''"
+                                                    :aria-pressed="defaultOptions(product.id)[attribute.id] === option.id"
+                                                    :data-option-id="option.id"
+                                                    @click="selectGiftOption(product.id, attribute.id, option.id)"
+                                                >
+                                                    <span class="gift-option-chip__label">{{ option.label }}</span>
+                                                    <span v-if="hasOptionSurcharge(option)" class="gift-option-chip__price">+{{ formatMoney(optionSurcharge(option), state.currency) }}</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div v-if="giftRailOverflow[giftRailKey(product.id, attribute.id)]?.overflow" class="gift-option-row__scroll">
+                                            <button
+                                                type="button"
+                                                class="gift-option-row__scroll-button"
+                                                :disabled="!giftRailOverflow[giftRailKey(product.id, attribute.id)]?.backward"
+                                                :aria-label="t('Scroll {attribute} options for {product} left', { attribute: attribute.name, product: product.name })"
+                                                @click="scrollGiftOptions(giftRailKey(product.id, attribute.id), -1)"
+                                            ><ChevronLeft class="h-4 w-4" aria-hidden="true" /></button>
+                                            <button
+                                                type="button"
+                                                class="gift-option-row__scroll-button"
+                                                :disabled="!giftRailOverflow[giftRailKey(product.id, attribute.id)]?.forward"
+                                                :aria-label="t('Scroll {attribute} options for {product} right', { attribute: attribute.name, product: product.name })"
+                                                @click="scrollGiftOptions(giftRailKey(product.id, attribute.id), 1)"
+                                            ><ChevronRight class="h-4 w-4" aria-hidden="true" /></button>
+                                        </div>
                                     </div>
                                 </div>
-                                <button type="button" class="gift-editor__add" :disabled="remainingStock(product.id) < 1" @click="addGift(product.id)"><Plus class="h-4 w-4 shrink-0" /> {{ t("Add gift") }}</button>
+
+                                <div class="gift-card__actions">
+                                    <div class="gift-quantity" role="group" :aria-label="t('Quantity for {name}', { name: product.name })">
+                                        <button type="button" :disabled="(giftQuantities[product.id] ?? 1) <= 1" :aria-label="t('Decrease {name} quantity', { name: product.name })" @click="giftQuantities[product.id] = Math.max(1, (giftQuantities[product.id] ?? 1) - 1)"><Minus class="h-4 w-4" aria-hidden="true" /></button>
+                                        <output class="w-7 text-center text-sm font-bold" :aria-label="t('Quantity for {name}', { name: product.name })">{{ giftQuantities[product.id] ?? 1 }}</output>
+                                        <button type="button" :disabled="(giftQuantities[product.id] ?? 1) >= remainingStock(product.id)" :aria-label="t('Increase {name} quantity', { name: product.name })" @click="giftQuantities[product.id] = Math.min(remainingStock(product.id), (giftQuantities[product.id] ?? 1) + 1)"><Plus class="h-4 w-4" aria-hidden="true" /></button>
+                                    </div>
+                                    <button type="button" class="gift-card__add" :disabled="remainingStock(product.id) < 1" :aria-describedby="`gift-product-${product.id}-title`" @click="addGift(product.id)"><Plus class="h-4 w-4 shrink-0" aria-hidden="true" />{{ t("Add to Bag") }}</button>
+                                </div>
                             </div>
-                            <p v-if="giftRailOverflow[product.id]" class="gift-editor__scroll-hint" aria-hidden="true">{{ t('Quantity') }} · {{ t('Add gift') }} <span>→</span></p>
                         </article>
                     </div>
                     <p v-else class="mt-5 rounded-xl bg-cream/60 p-5 text-center text-sm text-charcoal/50">{{ t("No in-stock gifts match this search. Clear the filters to see the collection.") }}</p>
@@ -538,7 +694,7 @@ defineExpose({ validate });
 
                 <section v-if="selectedPackage || selectedArtist" class="configurator-panel" aria-labelledby="date-step-title">
                     <div class="configurator-section-heading"><span class="configurator-step"><CalendarDays class="h-4 w-4" /></span><div><h3 id="date-step-title" class="configurator-section-title">{{ giftPicker ? 5 : 4 }}. {{ t('Surprise date') }}</h3><p class="configurator-section-description">{{ t("Preferred date") }}</p></div></div>
-                    <div class="mt-5 max-w-sm"><FormField :label="t('Surprise date')" for="configurator-date" required><AppDatePicker id="configurator-date" v-model="state.config.deliveryDate" :min-date="minDate" :disabled-dates="selectedArtist?.unavailableDates ?? []" /></FormField><p v-if="availability === 'checking'" class="mt-2 text-xs text-charcoal/50" role="status">{{ t("Checking live artist availability…") }}</p><p v-else-if="availability === 'available'" class="mt-2 text-xs font-semibold text-emerald">{{ t("✓ This artist is available on the selected date.") }}</p><p v-else-if="availabilityMessage" class="field-error mt-2" role="alert">{{ serverMessage(availabilityMessage) }}</p></div>
+                    <div class="mt-5 max-w-sm"><FormField :label="t('Surprise date')" for="configurator-date" required><AppDatePicker id="configurator-date" v-model="state.config.deliveryDate" :min-date="minDate" :disabled-dates="selectedArtist?.unavailableDates ?? []" /></FormField><p v-if="availability === 'checking'" class="mt-2 text-xs text-charcoal/50" role="status">{{ t("Checking live artist availability…") }}</p><p v-else-if="availability === 'available'" class="mt-2 text-xs font-semibold text-emerald"><IconLabel :text='t("✓ This artist is available on the selected date.")' icon="check" /></p><p v-else-if="availabilityMessage" class="field-error mt-2" role="alert">{{ serverMessage(availabilityMessage) }}</p></div>
                 </section>
             </div>
 
@@ -549,7 +705,7 @@ defineExpose({ validate });
                     <dl class="mt-5 space-y-3 text-sm"><div class="summary-line"><dt>{{ t("Gifts") }}</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="summary-line"><dt>{{ t("Package") }}</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="summary-line"><dt>{{ t("Artist") }}</dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="summary-line"><dt>{{ t("Add-ons") }}</dt><dd>{{ money(displayQuote.addonsFee) }}</dd></div><div class="summary-line"><dt>{{ t("Delivery") }}</dt><dd>{{ money(displayQuote.deliveryFee) }}</dd></div><div class="mt-4 flex items-end justify-between gap-4 border-t border-charcoal/10 pt-4 text-emerald-dark"><dt class="text-sm font-bold">{{ t("Selection total") }}</dt><dd class="font-display text-2xl font-bold">{{ money(displayQuote.total) }}</dd></div></dl>
                     <p class="mt-3 text-[11px] leading-5 text-charcoal/45">{{ t("All selected gifts, package, artist, add-ons, and delivery—not the price of one gift alone.") }}</p>
                     <p v-if="quoteError && !contextMismatch" class="field-error mt-4" role="alert">{{ serverMessage(quoteError, quoteError === contextMessage ? contextReplacements : {}) }}</p>
-                    <button v-if="checkoutAction" type="button" class="btn-gold mt-5 w-full" :disabled="quoting || availability === 'checking'" @click="continueCheckout">{{ t("Continue to Checkout →") }}</button>
+                    <button v-if="checkoutAction" type="button" class="btn-gold mt-5 w-full" :disabled="quoting || availability === 'checking'" @click="continueCheckout"><IconLabel :text='t("Continue to Checkout →")' icon="arrow-right" /></button>
                     <ClearBagButton v-if="selectionCount" class="mt-4" />
                     <slot />
                 </div>
@@ -575,10 +731,10 @@ defineExpose({ validate });
     @apply hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-dark text-gold sm:flex;
 }
 .configurator-layout {
-    @apply grid items-start gap-5 bg-[#f7f5ef] p-4 sm:p-5 xl:grid-cols-[minmax(0,1fr)_320px] xl:gap-6 xl:p-6;
+    @apply grid items-start gap-5 bg-[#f7f5ef] p-2 sm:p-5 xl:grid-cols-[minmax(0,1fr)_320px] xl:gap-6 xl:p-6;
 }
 .configurator-panel {
-    @apply min-w-0 rounded-2xl border border-charcoal/10 bg-white p-4 shadow-[0_4px_18px_rgba(32,42,36,0.035)] sm:p-5;
+    @apply min-w-0 rounded-2xl border border-charcoal/10 bg-white p-3 shadow-[0_4px_18px_rgba(32,42,36,0.035)] sm:p-5;
 }
 .configurator-section-heading {
     @apply flex items-start gap-3;
@@ -609,51 +765,137 @@ defineExpose({ validate });
 .addon-option--selected .addon-option__check {
     @apply border-gold bg-gold text-emerald-dark;
 }
-.gift-editor-list {
-    @apply max-h-[42rem] space-y-3 overflow-y-auto overscroll-contain pr-1;
-    scrollbar-color: rgba(184, 134, 11, 0.45) transparent;
-    scrollbar-width: thin;
+.gift-list-toolbar {
+    @apply flex flex-wrap items-center justify-between gap-2 border-b border-charcoal/10 pb-2;
 }
-.gift-editor {
-    @apply min-w-0 rounded-xl border border-charcoal/10 bg-[#fdfcf9] p-3 transition duration-200 hover:border-gold/40 sm:p-4;
+.gift-sort {
+    @apply flex min-w-0 items-center justify-end gap-2;
+    flex: 1 1 15rem;
 }
-.gift-editor__summary {
-    @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-b border-charcoal/[0.08] pb-3 sm:flex sm:gap-3;
-}
-.gift-editor__image {
-    @apply row-span-2 sm:row-auto;
-}
-.gift-editor__price {
-    @apply col-start-2 row-start-2 justify-self-start text-xs sm:col-auto sm:row-auto sm:text-sm;
-}
-.gift-editor__controls {
-    @apply flex items-end gap-3 overflow-x-auto overscroll-x-contain px-0.5 pb-2 pt-3;
-    scrollbar-color: rgba(184, 134, 11, 0.45) transparent;
-    scrollbar-width: thin;
-}
-.gift-editor__attribute {
+.gift-sort > span:last-child {
     @apply min-w-0;
-    flex: 1 0 9rem;
+    flex: 1 1 auto;
+    max-width: 12rem;
 }
-.gift-editor__label {
-    @apply mb-1.5 block truncate text-[10px] font-bold uppercase tracking-wider text-charcoal/55;
+.gift-sort__select {
+    @apply h-10 w-full appearance-none rounded-lg border border-charcoal/15 bg-white py-0 pl-3 pr-9 text-xs font-semibold text-emerald-dark outline-none transition hover:border-charcoal/30 focus-visible:border-gold focus-visible:ring-2 focus-visible:ring-gold/30;
 }
-.gift-editor__quantity {
-    @apply shrink-0;
-    flex-basis: 6.5rem;
+.gift-card-grid {
+    @apply grid grid-cols-1 gap-2 md:grid-cols-2;
+    align-items: stretch;
+}
+.gift-card {
+    @apply flex min-w-0 flex-col overflow-hidden rounded-2xl border border-charcoal/10 bg-white shadow-[0_3px_14px_rgba(32,42,36,0.04)] transition duration-200 hover:border-charcoal/20 hover:shadow-[0_8px_24px_rgba(32,42,36,0.07)];
+    container-type: inline-size;
+}
+.gift-card__media {
+    @apply relative mx-3 mt-3 flex aspect-[16/10] items-center justify-center overflow-hidden rounded-xl bg-[#f4f2ed] sm:mx-4 sm:mt-4;
+}
+.gift-card__image {
+    @apply h-full w-full object-cover transition duration-500;
+}
+.gift-card:hover .gift-card__image {
+    transform: scale(1.025);
+}
+.gift-card__body {
+    @apply flex min-w-0 flex-1 flex-col p-3 sm:p-4;
+}
+.gift-card__heading {
+    @apply grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2;
+}
+.gift-card__title {
+    @apply min-w-0 font-sans text-base font-bold leading-6 text-emerald-dark sm:text-lg;
+    overflow-wrap: anywhere;
+}
+.gift-card__price {
+    @apply shrink-0 whitespace-nowrap font-sans text-base font-extrabold leading-6 text-[#1d1d1b] sm:text-lg;
+}
+.gift-card__description {
+    @apply mt-1 line-clamp-1 text-xs leading-5 text-charcoal/65;
+    min-height: 1.25rem;
+}
+.gift-card__stock {
+    @apply mt-1 text-[10px] leading-4 text-charcoal/65;
+}
+.gift-card__options {
+    @apply mt-2 space-y-0.5 border-t border-charcoal/[0.07] pt-2;
+}
+.gift-option-row {
+    @apply grid min-w-0 items-center gap-1;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.gift-option-row__label {
+    @apply flex max-w-28 items-center gap-1 text-xs font-semibold leading-4 text-charcoal/65;
+    overflow-wrap: anywhere;
+}
+.gift-option-row__label::before {
+    content: '';
+    @apply h-[3px] w-[3px] shrink-0 rounded-full bg-charcoal/70;
+}
+.gift-option-row__rail {
+    @apply min-w-0 overflow-x-auto overscroll-x-contain p-1;
+    scrollbar-width: none;
+    scroll-behavior: smooth;
+    scroll-padding-inline: 0.25rem;
+}
+.gift-option-row__rail::-webkit-scrollbar {
+    display: none;
+}
+.gift-option-row__track {
+    @apply flex w-max items-center gap-0.5 px-0.5;
+}
+.gift-option-chip {
+    @apply relative inline-flex min-h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-[5px] border border-charcoal/15 bg-white px-2 pb-1 pt-0 text-[11px] font-medium leading-[14px] text-charcoal/70 transition hover:border-charcoal/35 hover:text-charcoal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-1;
+}
+.gift-option-chip--selected {
+    @apply border-[#1d1d1b] bg-[#1d1d1b] text-white shadow-sm hover:border-[#1d1d1b] hover:text-white;
+}
+.gift-option-chip__label {
+    @apply block pt-[10px];
+}
+.gift-option-chip__price {
+    @apply pointer-events-none absolute left-1/2 top-0.5 -translate-x-1/2 whitespace-nowrap text-[8px] font-semibold leading-[8px];
+}
+.gift-option-row__scroll {
+    @apply flex shrink-0 items-center gap-0.5;
+}
+.gift-option-row__scroll-button {
+    @apply flex h-8 w-8 items-center justify-center rounded-full border border-charcoal/10 bg-white text-charcoal/60 transition hover:border-charcoal/30 hover:bg-cream hover:text-emerald-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold disabled:cursor-default disabled:opacity-25 disabled:hover:border-charcoal/10 disabled:hover:bg-white;
+}
+.gift-card__actions {
+    @apply mt-auto flex items-stretch gap-2 pt-2;
 }
 .gift-quantity {
     @apply flex h-11 items-center justify-between rounded-lg border border-charcoal/15 bg-white px-1 text-emerald-dark;
+    flex: 0 0 7rem;
 }
 .gift-quantity button {
-    @apply flex h-8 w-8 items-center justify-center rounded-md transition hover:bg-cream disabled:cursor-not-allowed disabled:opacity-30;
+    @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition hover:bg-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold disabled:cursor-not-allowed disabled:opacity-30;
 }
-.gift-editor__add {
-    @apply inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40;
-    flex-basis: 7.5rem;
+.gift-card__add {
+    @apply inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1d1d1b] px-3 text-center text-sm font-bold leading-4 text-white shadow-sm transition hover:bg-emerald-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40;
 }
-.gift-editor__scroll-hint {
-    @apply mt-1 flex items-center justify-end gap-1 text-[10px] font-semibold text-charcoal/45;
+@container (max-width: 21rem) {
+    .gift-option-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .gift-option-row__label {
+        grid-column: 1 / -1;
+        max-width: none;
+    }
+}
+@container (max-width: 18rem) {
+    .gift-card__heading {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.25rem;
+    }
+    .gift-card__actions {
+        flex-wrap: wrap;
+    }
+    .gift-quantity,
+    .gift-card__add {
+        flex: 1 1 100%;
+    }
 }
 .addon-option {
     @apply rounded-xl border border-charcoal/10 bg-white p-4 text-left transition hover:border-gold/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2;
@@ -679,8 +921,17 @@ defineExpose({ validate });
 }
 @media (prefers-reduced-motion: reduce) {
     .package-option,
-    .gift-editor {
-        @apply transition-none hover:translate-y-0;
+    .gift-card,
+    .gift-card__image,
+    .gift-option-chip,
+    .gift-option-row__scroll-button {
+        @apply transition-none;
+    }
+    .gift-card:hover .gift-card__image {
+        transform: none;
+    }
+    .gift-option-row__rail {
+        scroll-behavior: auto;
     }
 }
 </style>

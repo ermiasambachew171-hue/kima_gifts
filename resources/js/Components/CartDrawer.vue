@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { ArrowRight, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-vue-next';
 import { useShop } from '@/Stores/useShop';
 import { addons, artists, artistServiceLabel, localizedProduct, occasionCollections, packages } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
@@ -40,11 +41,11 @@ function maximumQuantity(item: CartItem): number {
                     <aside class="absolute bottom-0 right-0 top-0 flex w-full max-w-md flex-col bg-ivory shadow-2xl" :aria-label="t('Shopping bag')">
                         <div class="flex items-center justify-between border-b border-charcoal/10 px-6 py-5">
                             <div><h2 class="font-display text-2xl text-emerald-dark">{{ t('Your Bag') }}</h2><p class="mt-1 text-xs text-charcoal/50">{{ selectionCount }} {{ t(selectionCount === 1 ? 'item' : 'items') }} · {{ t('gifts and services together') }}</p></div>
-                            <button class="icon-btn" :aria-label="t('Close')" @click="state.cartOpen = false"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+                            <button class="icon-btn" :aria-label="t('Close')" @click="state.cartOpen = false"><X class="h-5 w-5" :stroke-width="1.8" /></button>
                         </div>
 
                         <div v-if="!hasSelection" class="flex flex-1 flex-col items-center justify-center px-8 text-center">
-                            <span class="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-cream text-gold-dark"><svg class="h-9 w-9" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.4"><path d="M5 8h14l-1 13H6L5 8Z" /><path d="M9 9V6a3 3 0 0 1 6 0v3" /></svg></span>
+                            <span class="mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-cream text-gold-dark"><ShoppingBag class="h-9 w-9" :stroke-width="1.4" /></span>
                             <h3 class="font-display text-2xl text-emerald-dark">{{ t('Your bag is waiting') }}</h3>
                             <p class="mt-3 text-sm leading-6 text-charcoal/55">{{ t('Choose a gift or configure a surprise. Everything will appear in this same bag.') }}</p>
                             <div class="mt-6 flex flex-wrap justify-center gap-3"><AppLink href="/products" class="btn-forest" @click="state.cartOpen = false">{{ t('Explore gifts') }}</AppLink><AppLink href="/surprise-packages" class="btn-outline" @click="state.cartOpen = false">{{ t('Plan a surprise') }}</AppLink></div>
@@ -56,9 +57,9 @@ function maximumQuantity(item: CartItem): number {
                                 <div v-for="item in displayItems" :key="item.key" class="flex gap-4 border-b border-charcoal/10 pb-5">
                                     <img :src="item.product.image" :alt="item.product.name" class="h-24 w-20 rounded-lg object-cover" />
                                     <div class="min-w-0 flex-1">
-                                        <div class="flex justify-between gap-2"><h3 class="font-display text-lg leading-tight text-emerald-dark">{{ item.product.name }}</h3><button type="button" class="text-xl leading-none text-charcoal/35 hover:text-red-600" :aria-label="t('Remove {name}', { name: item.product.name })" @click="removeItem(item.key)">×</button></div>
+                                        <div class="flex justify-between gap-2"><h3 class="font-display text-lg leading-tight text-emerald-dark">{{ item.product.name }}</h3><button type="button" class="text-charcoal/35 transition hover:text-red-600" :aria-label="t('Remove {name}', { name: item.product.name })" @click="removeItem(item.key)"><Trash2 class="h-4 w-4" /></button></div>
                                         <p class="mt-1 text-xs text-charcoal/50">{{ item.product.category }}</p>
-                                        <div class="mt-3 flex items-center justify-between gap-2"><div class="flex items-center rounded-full border border-charcoal/15"><button type="button" class="px-3 py-1" :aria-label="t('Decrease {name} quantity', { name: item.product.name })" @click="updateQuantity(item.key, item.quantity - 1)">−</button><span class="w-6 text-center text-xs font-bold">{{ item.quantity }}</span><button type="button" class="px-3 py-1 disabled:cursor-not-allowed disabled:opacity-40" :disabled="item.quantity >= maximumQuantity(item)" :aria-label="item.quantity >= maximumQuantity(item) ? t('{name} maximum stock reached', { name: item.product.name }) : t('Increase {name} quantity', { name: item.product.name })" @click="updateQuantity(item.key, item.quantity + 1)">+</button></div><span class="text-sm font-bold text-emerald-dark">{{ formatMoney(unitPrice(item) * item.quantity, state.currency) }}</span></div>
+                                        <div class="mt-3 flex items-center justify-between gap-2"><div class="flex items-center rounded-full border border-charcoal/15"><button type="button" class="px-3 py-1" :aria-label="t('Decrease {name} quantity', { name: item.product.name })" @click="updateQuantity(item.key, item.quantity - 1)"><Minus class="h-3.5 w-3.5" /></button><span class="w-6 text-center text-xs font-bold">{{ item.quantity }}</span><button type="button" class="px-3 py-1 disabled:cursor-not-allowed disabled:opacity-40" :disabled="item.quantity >= maximumQuantity(item)" :aria-label="item.quantity >= maximumQuantity(item) ? t('{name} maximum stock reached', { name: item.product.name }) : t('Increase {name} quantity', { name: item.product.name })" @click="updateQuantity(item.key, item.quantity + 1)"><Plus class="h-3.5 w-3.5" /></button></div><span class="text-sm font-bold text-emerald-dark">{{ formatMoney(unitPrice(item) * item.quantity, state.currency) }}</span></div>
                                     </div>
                                 </div>
                             </section>
@@ -84,7 +85,7 @@ function maximumQuantity(item: CartItem): number {
                             <dl class="space-y-2 text-xs text-charcoal/60"><div class="flex justify-between gap-3"><dt>{{ t('Gifts') }}</dt><dd>{{ formatMoney(subtotal, state.currency) }}</dd></div><div v-if="selectedPackage" class="flex justify-between gap-3"><dt>{{ t('Package') }}</dt><dd>{{ formatMoney(packageFee, state.currency) }}</dd></div><div v-if="selectedArtist" class="flex justify-between gap-3"><dt>{{ t('Artist') }}</dt><dd>{{ formatMoney(artistFee, state.currency) }}</dd></div><div v-if="selectedAddons.length" class="flex justify-between gap-3"><dt>{{ t('Add-ons') }}</dt><dd>{{ formatMoney(addonsFee, state.currency) }}</dd></div><div class="flex justify-between gap-3"><dt>{{ t('Delivery') }}</dt><dd>{{ formatMoney(deliveryFee, state.currency) }}</dd></div><div class="flex items-end justify-between gap-3 border-t border-charcoal/10 pt-3 text-sm font-bold text-emerald-dark"><dt>{{ t('Current selection total') }}</dt><dd class="font-display text-xl">{{ formatMoney(total, state.currency) }}</dd></div></dl>
                             <p class="mb-4 mt-2 text-[10px] leading-4 text-charcoal/45">{{ previewMode ? t('Preview estimate · no real charge.') : t('Estimated until the server quote at checkout.') }} {{ t('Includes every selected gift and service.') }}</p>
                             <ClearBagButton class="mb-4" />
-                            <AppLink :href="configurationError ? reviewHref : '/checkout'" class="btn-gold w-full" @click="state.cartOpen = false">{{ configurationError ? t('Review selection') : t('Continue to Checkout') }} <span>→</span></AppLink>
+                            <AppLink :href="configurationError ? reviewHref : '/checkout'" class="btn-gold w-full" @click="state.cartOpen = false">{{ configurationError ? t('Review selection') : t('Continue to Checkout') }} <ArrowRight class="h-4 w-4" aria-hidden="true" /></AppLink>
                             <button type="button" class="mt-4 w-full text-center text-xs font-semibold text-charcoal/50 underline underline-offset-4" @click="state.cartOpen = false">{{ t('Keep shopping') }}</button>
                         </div>
                     </aside>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { X } from 'lucide-vue-next';
 import { t } from '@/Lib/i18n';
 
 const props = withDefaults(defineProps<{ open: boolean; title: string; wide?: boolean }>(), { wide: false });
@@ -72,7 +73,7 @@ onBeforeUnmount(() => {
                 <div ref="panel" :class="['relative max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-ivory shadow-2xl outline-none', wide ? 'max-w-5xl' : 'max-w-lg']" tabindex="-1">
                     <div class="sticky top-0 z-10 flex items-center justify-between border-b border-charcoal/10 bg-ivory px-6 py-5">
                         <h2 class="font-display text-2xl text-emerald-dark">{{ t(title) }}</h2>
-                        <button ref="closeButton" type="button" class="icon-btn" :aria-label="t('Close')" @click="emit('close')"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg></button>
+                        <button ref="closeButton" type="button" class="icon-btn" :aria-label="t('Close')" @click="emit('close')"><X class="h-5 w-5" :stroke-width="1.8" /></button>
                     </div>
                     <div class="p-6 md:p-8"><slot /></div>
                 </div>

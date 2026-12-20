@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { Plus } from 'lucide-vue-next';
 import type { Product } from '@/Types';
 import { useShop } from '@/Stores/useShop';
 import { discountPercent, formatMoney, productPrice } from '@/Lib/pricing';
@@ -22,7 +23,7 @@ const remainingStock = computed(() => Math.max(0, props.product.stock - state.it
             <span v-if="discount" class="absolute left-4 top-4 rounded-full bg-gold px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-dark">-{{ discount }}%</span>
             <span v-if="product.featured" class="absolute right-4 top-4 rounded-full bg-ivory/95 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-dark">{{ t('Popular') }}</span>
             <button v-if="remainingStock > 0" class="absolute bottom-4 right-4 flex h-11 w-11 translate-y-3 items-center justify-center rounded-full bg-ivory text-emerald-dark opacity-0 shadow-lg transition duration-300 hover:bg-gold group-hover:translate-y-0 group-hover:opacity-100 focus:translate-y-0 focus:opacity-100" :aria-label="t('Quick add {name}', { name: product.name })" @click.prevent="addItem(product)">
-                <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14"/></svg>
+                <Plus class="h-5 w-5" :stroke-width="1.7" />
             </button>
         </AppLink>
         <p class="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-dark">{{ product.category }}</p>
