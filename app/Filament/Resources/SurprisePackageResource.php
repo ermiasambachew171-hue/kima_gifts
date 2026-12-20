@@ -7,12 +7,14 @@ use App\Models\SurprisePackage;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\KeyValue;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
-use Filament\Forms\Components\Select;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
@@ -22,8 +24,11 @@ use UnitEnum;
 class SurprisePackageResource extends Resource
 {
     protected static ?string $model = SurprisePackage::class;
+
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-gift';
+
     protected static string|UnitEnum|null $navigationGroup = 'Catalog';
+
     protected static ?int $navigationSort = 3;
 
     public static function form(Schema $schema): Schema
@@ -40,6 +45,17 @@ class SurprisePackageResource extends Resource
             Toggle::make('requires_artist')->default(false),
             Toggle::make('is_popular')->default(false),
             Toggle::make('is_active')->default(true),
+            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English.')
+                ->schema([
+                    TextInput::make('name_am')->label('Name (Amharic)'),
+                    TextInput::make('tagline_am')->label('Tagline (Amharic)')->columnSpanFull(),
+                    Textarea::make('description_am')->label('Description (Amharic)')->rows(4)->columnSpanFull(),
+                    KeyValue::make('included_services_am')->label('Included services (Amharic)')
+                        ->keyLabel('Exact English service')->valueLabel('Amharic translation')
+                        ->addActionLabel('Add service translation')
+                        ->helperText('Keys must exactly match the English included services; canonical booking and pricing values do not change.')
+                        ->columnSpanFull(),
+                ])->columns(2)->collapsible(),
         ]);
     }
 

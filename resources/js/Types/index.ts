@@ -1,7 +1,14 @@
 export type Currency = 'ETB' | 'USD';
 export type SurpriseTier = 'standard' | 'vip' | 'vvip';
 
-export interface Category {
+export type Locale = 'en' | 'am';
+export type ContentTranslation = Record<string, unknown>;
+
+export interface TranslatableContent {
+    translations?: { am?: ContentTranslation };
+}
+
+export interface Category extends TranslatableContent {
     id: number;
     name: string;
     slug: string;
@@ -9,7 +16,7 @@ export interface Category {
     image: string;
 }
 
-export interface Occasion {
+export interface Occasion extends TranslatableContent {
     id: number;
     name: string;
     slug: string;
@@ -40,7 +47,7 @@ export interface ProductAttribute {
     options: ProductAttributeOption[];
 }
 
-export interface Product {
+export interface Product extends TranslatableContent {
     id: number;
     slug: string;
     name: string;
@@ -63,7 +70,7 @@ export interface Product {
     attributes: ProductAttribute[];
 }
 
-export interface SurprisePackage {
+export interface SurprisePackage extends TranslatableContent {
     id: number;
     slug: string;
     name: string;
@@ -77,7 +84,7 @@ export interface SurprisePackage {
     popular: boolean;
 }
 
-export interface Addon {
+export interface Addon extends TranslatableContent {
     id: number;
     name: string;
     description: string;
@@ -86,7 +93,7 @@ export interface Addon {
     applicableTiers: SurpriseTier[];
 }
 
-export interface Artist {
+export interface Artist extends TranslatableContent {
     id: number;
     slug: string;
     name: string;
@@ -125,7 +132,7 @@ export interface CartConfig {
     deliveryDate: string | null;
 }
 
-export interface Moment {
+export interface Moment extends TranslatableContent {
     id: number;
     title: string;
     customerName: string;

@@ -19,6 +19,7 @@ class Product extends Model
     {
         return [
             'occasions' => 'array',
+            'occasions_am' => 'array',
             'gallery' => 'array',
             'is_featured' => 'boolean',
             'is_active' => 'boolean',

@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue';
 import { VueTelInput } from 'vue-tel-input';
 import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
+import { t } from '@/Lib/i18n';
 
 const props = withDefaults(defineProps<{
     modelValue: string;
@@ -69,15 +70,15 @@ defineExpose({ valid });
         :valid-characters-only="true"
         :disabled="disabled"
         :preferred-countries="['ET', 'US', 'GB', 'CA', 'DE', 'AE', 'AU']"
-        :dropdown-options="{ showSearchBox: true, showDialCodeInSelection: true, showFlags: true, searchBoxPlaceholder: 'Search country' }"
+        :dropdown-options="{ showSearchBox: true, showDialCodeInSelection: true, showFlags: true, searchBoxPlaceholder: t('Search country') }"
         :input-options="{
             id,
-            placeholder,
+            placeholder: t(placeholder),
             required,
             autocomplete,
             maxlength: 32,
             showDialCode: false,
-            'aria-label': ariaLabel,
+            'aria-label': t(ariaLabel),
             styleClasses: 'app-phone-input',
         }"
         :class="['app-phone-field', { 'app-phone-field--invalid': modelValue && !valid }]"

@@ -37,29 +37,38 @@ export function applyPackageSelection(
     return true;
 }
 
+type Translator = (source: string, replacements?: Record<string, string | number>) => string;
+const english: Translator = (source, replacements = {}) => {
+    let message = source;
+    for (const [key, value] of Object.entries(replacements)) message = message.split(`{${key}}`).join(String(value));
+    return message;
+};
+
 /**
  * Fast client-side guidance only. OrderPricing remains authoritative for
  * catalog availability, prices, stock, artist availability, and final totals.
+ * The optional translator changes display text only, never configuration data.
  */
 export function selectionConfigurationError(
     config: CartConfig,
     selectedPackage: SurprisePackage | undefined,
     selectedArtist: Artist | undefined,
     selectedAddons: Addon[],
+    translate: Translator = english,
 ): string | null {
-    if (config.packageSlug && !selectedPackage) return 'The selected package is no longer available. Choose another package.';
-    if (config.artistId && !selectedArtist) return 'The selected artist is no longer available. Choose another artist.';
-    if (config.addonIds.length !== selectedAddons.length) return 'One or more selected add-ons are no longer available. Review your selection.';
-    if (selectedArtist && !selectedPackage) return 'Artist services require a surprise package. Choose a package or remove the artist.';
-    if (selectedArtist && selectedPackage && !selectedPackage.requiresArtist) return `${selectedPackage.name} does not include artist services. Choose an artist-assisted package or remove the artist.`;
-    if (selectedAddons.length && !selectedPackage) return 'Add-ons require a surprise package. Choose a package or remove the add-ons.';
-    if (selectedPackage?.requiresArtist && !selectedArtist) return `Choose an artist for the ${selectedPackage.name} or remove the package.`;
-    if (selectedArtist && !selectedArtist.available) return `${selectedArtist.name} is not accepting bookings. Choose another artist.`;
-    if (selectedArtist && !config.artistService) return `Choose a service offered by ${selectedArtist.name}.`;
-    if (selectedArtist && config.artistService && !selectedArtist.services.includes(config.artistService)) return 'Choose a service offered by the selected artist.';
-    if (selectedArtist && !config.deliveryDate) return 'Choose a delivery date for the selected artist.';
-    if (selectedArtist && config.deliveryDate && selectedArtist.unavailableDates?.includes(config.deliveryDate)) return `${selectedArtist.name} is unavailable on the selected date. Choose another date.`;
-    if (selectedPackage && selectedAddons.some((addon) => !addon.applicableTiers.includes(selectedPackage.tier))) return 'One or more add-ons do not apply to this package. Review your selection.';
+    if (config.packageSlug && !selectedPackage) return translate('The selected package is no longer available. Choose another package.');
+    if (config.artistId && !selectedArtist) return translate('The selected artist is no longer available. Choose another artist.');
+    if (config.addonIds.length !== selectedAddons.length) return translate('One or more selected add-ons are no longer available. Review your selection.');
+    if (selectedArtist && !selectedPackage) return translate('Artist services require a surprise package. Choose a package or remove the artist.');
+    if (selectedArtist && selectedPackage && !selectedPackage.requiresArtist) return translate('{package} does not include artist services. Choose an artist-assisted package or remove the artist.', { package: selectedPackage.name });
+    if (selectedAddons.length && !selectedPackage) return translate('Add-ons require a surprise package. Choose a package or remove the add-ons.');
+    if (selectedPackage?.requiresArtist && !selectedArtist) return translate('Choose an artist for the {package} or remove the package.', { package: selectedPackage.name });
+    if (selectedArtist && !selectedArtist.available) return translate('{artist} is not accepting bookings. Choose another artist.', { artist: selectedArtist.name });
+    if (selectedArtist && !config.artistService) return translate('Choose a service offered by {artist}.', { artist: selectedArtist.name });
+    if (selectedArtist && config.artistService && !selectedArtist.services.includes(config.artistService)) return translate('Choose a service offered by the selected artist.');
+    if (selectedArtist && !config.deliveryDate) return translate('Choose a delivery date for the selected artist.');
+    if (selectedArtist && config.deliveryDate && selectedArtist.unavailableDates?.includes(config.deliveryDate)) return translate('{artist} is unavailable on the selected date. Choose another date.', { artist: selectedArtist.name });
+    if (selectedPackage && selectedAddons.some((addon) => !addon.applicableTiers.includes(selectedPackage.tier))) return translate('One or more add-ons do not apply to this package. Review your selection.');
 
     return null;
 }

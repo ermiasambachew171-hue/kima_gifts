@@ -24,6 +24,8 @@ import { demoAddons, demoArtists, demoCategories, demoOccasions, demoPackages, d
 import { currentOccasion, occasionCollections } from '../../resources/js/Lib/data';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
+import { setLocale } from '../../resources/js/Stores/useLocale';
+import { t } from '../../resources/js/Lib/i18n';
 
 const fetchMock = vi.fn();
 let app: VueApp | undefined;
@@ -41,6 +43,7 @@ function quoteResponse(): Response {
 }
 
 beforeEach(() => {
+    setLocale('en');
     vi.useFakeTimers();
     localStorage.clear();
     sessionStorage.clear();
@@ -64,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    setLocale('en');
     app?.unmount();
     app = undefined;
     host.remove();
@@ -150,6 +154,29 @@ describe('production occasion collections', () => {
         expect(host.textContent).not.toContain('Your saved surprise services are from another collection');
         const request = fetchMock.mock.calls[0]![1] as RequestInit;
         expect(JSON.parse(String(request.body)).occasion_slug).toBe('holiday');
+    });
+
+    it('updates an existing collection-context message when the locale changes', async () => {
+        const shop = useShop();
+        shop.state.config = {
+            packageSlug: 'standard-surprise', occasionSlug: 'wedding', addonIds: [],
+            artistId: null, artistService: null, deliveryDate: null,
+        };
+        await mount(SurpriseConfigurator, {
+            catalogPackages: [demoPackages[0]], catalogAddons: [], catalogArtists: [],
+            occasionSlug: 'holiday', occasionName: '', giftPicker: false,
+        });
+        const source = 'Your saved surprise services are from another collection. Choose a {occasion} package below to switch; your gifts and delivery details will stay in the bag.';
+        expect(host.textContent).toContain(t(source, { occasion: 'occasion' }));
+
+        setLocale('am');
+        await nextTick();
+        expect(host.textContent).toContain(t(source, { occasion: t('occasion') }));
+        expect(host.textContent).not.toContain('Your saved surprise services are from another collection');
+
+        setLocale('en');
+        await nextTick();
+        expect(host.textContent).toContain(t(source, { occasion: 'occasion' }));
     });
 
     it('switches back to Wedding while retaining compatible services and the separate order draft', async () => {

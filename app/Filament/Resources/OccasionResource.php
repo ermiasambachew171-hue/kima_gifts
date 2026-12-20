@@ -43,8 +43,11 @@ class OccasionResource extends Resource
         return $schema->components([
             Section::make('Occasion page')->columns(2)->schema([
                 TextInput::make('name')->required()->maxLength(255),
+                TextInput::make('name_am')->label('Name (Amharic)')->maxLength(255),
                 TextInput::make('slug')->required()->unique(ignoreRecord: true)->maxLength(255),
                 Textarea::make('description')->required()->rows(4)->columnSpanFull(),
+                Textarea::make('description_am')->label('Description (Amharic)')->rows(4)->columnSpanFull()
+                    ->helperText('Optional. Blank Amharic content falls back to English on the storefront.'),
                 FileUpload::make('image_path')->image()->disk('public')->directory('occasions')
                     ->maxSize(8192)->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
                     ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'occasions')),

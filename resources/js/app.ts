@@ -7,9 +7,14 @@ import '@fontsource/playfair-display/500.css';
 import '@fontsource/playfair-display/600.css';
 import '@fontsource/playfair-display/700.css';
 import '@fontsource/playfair-display/600-italic.css';
+import '@fontsource/noto-sans-ethiopic/400.css';
+import '@fontsource/noto-sans-ethiopic/500.css';
+import '@fontsource/noto-sans-ethiopic/600.css';
+import '@fontsource/noto-sans-ethiopic/700.css';
 import { createApp, h, type DefineComponent } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { setPageProps, withPageProps } from '@/Lib/page';
+import { initializeLocale } from '@/Stores/useLocale';
 
 const pages = import.meta.glob<{ default: DefineComponent }>('./Pages/**/*.vue');
 
@@ -24,6 +29,7 @@ createInertiaApp({
     },
     setup({ el, App, props, plugin }) {
         setPageProps(props.initialPage.props as Record<string, unknown>);
+        initializeLocale();
         createApp({ render: () => h(App, props) }).use(plugin).mount(el);
     },
     progress: { color: '#d4af37', showSpinner: false },

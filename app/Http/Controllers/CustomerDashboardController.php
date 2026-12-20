@@ -37,6 +37,10 @@ class CustomerDashboardController extends Controller
                     'recipient' => $order->recipient_name,
                     'package' => $order->package?->name ?? 'Gift Order',
                     'status' => $order->status->label(),
+                    'statusKey' => $order->status->value,
+                    'translations' => ['am' => array_filter([
+                        'package' => $order->package?->name_am,
+                    ], fn ($value): bool => filled($value))],
                     'stage' => $order->status === OrderStatus::Cancelled ? 0 : ($stage === false ? 0 : $stage),
                     'total' => (float) $order->total_amount,
                     'currency' => $order->currency,

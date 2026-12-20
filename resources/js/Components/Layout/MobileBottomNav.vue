@@ -5,6 +5,7 @@ import { Gift, LogIn, MapPinned, PackageOpen, UserRound } from 'lucide-vue-next'
 import AppLink from '@/Components/UI/AppLink.vue';
 import { pageProps } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
+import { t } from '@/Lib/i18n';
 
 const path = ref(window.location.pathname);
 const authenticated = computed(() => previewMode || !!pageProps().auth?.user);
@@ -20,15 +21,15 @@ onBeforeUnmount(() => {
     window.removeEventListener('popstate', updatePath);
 });
 const links = computed(() => [
-    { label: 'Gifts', href: '/gifts', icon: Gift, active: path.value.startsWith('/gifts') || path.value.startsWith('/products') },
-    { label: 'Packages', href: '/surprise-packages', icon: PackageOpen, active: path.value.startsWith('/surprise-packages') },
-    { label: 'Track order', href: '/track-order', icon: MapPinned, active: path.value.startsWith('/track') },
-    { label: authenticated.value ? 'My account' : 'Login', href: accountHref.value, icon: authenticated.value ? UserRound : LogIn, active: path.value.startsWith('/dashboard') || path.value.startsWith('/login') || path.value.startsWith('/register') },
+    { label: t('Gifts'), href: '/gifts', icon: Gift, active: path.value.startsWith('/gifts') || path.value.startsWith('/products') },
+    { label: t('Packages'), href: '/surprise-packages', icon: PackageOpen, active: path.value.startsWith('/surprise-packages') },
+    { label: t('Track order'), href: '/track-order', icon: MapPinned, active: path.value.startsWith('/track') },
+    { label: authenticated.value ? t('My account') : t('Login'), href: accountHref.value, icon: authenticated.value ? UserRound : LogIn, active: path.value.startsWith('/dashboard') || path.value.startsWith('/login') || path.value.startsWith('/register') },
 ]);
 </script>
 
 <template>
-    <nav class="mobile-liquid-nav md:hidden" aria-label="Mobile quick navigation">
+    <nav class="mobile-liquid-nav md:hidden" :aria-label="t('Mobile quick navigation')">
         <div class="mobile-liquid-nav__shine" />
         <AppLink
             v-for="link in links"

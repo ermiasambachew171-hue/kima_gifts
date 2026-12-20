@@ -15,6 +15,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
@@ -29,8 +30,11 @@ use UnitEnum;
 class TestimonialShowcaseResource extends Resource
 {
     protected static ?string $model = TestimonialShowcase::class;
+
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-photo';
+
     protected static string|UnitEnum|null $navigationGroup = 'Experiences';
+
     protected static ?int $navigationSort = 2;
 
     public static function form(Schema $schema): Schema
@@ -45,6 +49,14 @@ class TestimonialShowcaseResource extends Resource
             Select::make('artist_id')->relationship('artist', 'name')->searchable()->preload(),
             Select::make('rating')->options([1 => '1 star', 2 => '2 stars', 3 => '3 stars', 4 => '4 stars', 5 => '5 stars'])->required()->default(5),
             Textarea::make('quote')->required()->rows(4)->columnSpanFull(),
+            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English.')
+                ->schema([
+                    TextInput::make('title_am')->label('Title (Amharic)')->columnSpanFull(),
+                    TextInput::make('customer_name_am')->label('Customer name (Amharic)'),
+                    TextInput::make('customer_location_am')->label('Customer location (Amharic)'),
+                    TextInput::make('recipient_city_am')->label('Recipient city (Amharic)'),
+                    Textarea::make('quote_am')->label('Quote (Amharic)')->rows(4)->columnSpanFull(),
+                ])->columns(2)->collapsible(),
             Select::make('media_type')->options(['photo' => 'Photo', 'video' => 'Video'])->required()->live()->default('photo'),
             FileUpload::make('media_path')->required()->disk('public')->directory('showcase')->maxSize(81920)
                 ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'])

@@ -14,6 +14,7 @@ use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\ImageColumn;
@@ -26,8 +27,11 @@ use UnitEnum;
 class CategoryResource extends Resource
 {
     protected static ?string $model = Category::class;
+
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-squares-2x2';
+
     protected static string|UnitEnum|null $navigationGroup = 'Catalog';
+
     protected static ?int $navigationSort = 1;
 
     public static function form(Schema $schema): Schema
@@ -41,6 +45,11 @@ class CategoryResource extends Resource
                 ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'categories')),
             TextInput::make('sort_order')->numeric()->default(0)->required(),
             Toggle::make('is_active')->default(true),
+            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English.')
+                ->schema([
+                    TextInput::make('name_am')->label('Name (Amharic)')->maxLength(255),
+                    Textarea::make('description_am')->label('Description (Amharic)')->rows(3)->columnSpanFull(),
+                ])->columns(2)->collapsible(),
         ]);
     }
 

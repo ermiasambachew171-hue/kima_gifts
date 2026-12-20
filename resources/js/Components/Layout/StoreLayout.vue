@@ -8,6 +8,7 @@ import SearchModal from '@/Components/SearchModal.vue';
 import LegalModal from '@/Components/UI/LegalModal.vue';
 import { useGsapAnimations } from '@/Composables/useGsapAnimations';
 import type { LegalDocumentKey } from '@/Data/legal';
+import { t } from '@/Lib/i18n';
 
 const scope = ref<HTMLElement | null>(null);
 const legalDocument = ref<LegalDocumentKey | null>(null);
@@ -23,7 +24,7 @@ onBeforeUnmount(() => window.removeEventListener('kima:open-legal', openLegal));
 
 <template>
     <div ref="scope" class="store-shell min-h-screen">
-        <a href="#main-content" class="fixed left-4 top-3 z-[120] -translate-y-20 rounded bg-gold px-4 py-2 font-bold text-emerald-dark focus:translate-y-0">Skip to content</a>
+        <a href="#main-content" class="fixed left-4 top-3 z-[120] -translate-y-20 rounded bg-gold px-4 py-2 font-bold text-emerald-dark focus:translate-y-0">{{ t('Skip to content') }}</a>
         <SiteHeader />
         <main id="main-content"><slot /></main>
         <SiteFooter />

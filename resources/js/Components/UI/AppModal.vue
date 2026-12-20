@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { t } from '@/Lib/i18n';
 
 const props = withDefaults(defineProps<{ open: boolean; title: string; wide?: boolean }>(), { wide: false });
 const emit = defineEmits<{ close: [] }>();
@@ -66,12 +67,12 @@ onBeforeUnmount(() => {
 <template>
     <Teleport to="body">
         <Transition name="fade">
-            <div v-if="open" class="fixed inset-0 z-[100] flex items-center justify-center p-4 md:p-8" role="dialog" aria-modal="true" :aria-label="title">
-                <button type="button" class="absolute inset-0 cursor-default bg-charcoal/70 backdrop-blur-sm" aria-label="Close dialog" tabindex="-1" aria-hidden="true" @click="emit('close')" />
+            <div v-if="open" class="fixed inset-0 z-[100] flex items-center justify-center p-4 md:p-8" role="dialog" aria-modal="true" :aria-label="t(title)">
+                <button type="button" class="absolute inset-0 cursor-default bg-charcoal/70 backdrop-blur-sm" :aria-label="t('Close dialog')" tabindex="-1" aria-hidden="true" @click="emit('close')" />
                 <div ref="panel" :class="['relative max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-ivory shadow-2xl outline-none', wide ? 'max-w-5xl' : 'max-w-lg']" tabindex="-1">
                     <div class="sticky top-0 z-10 flex items-center justify-between border-b border-charcoal/10 bg-ivory px-6 py-5">
-                        <h2 class="font-display text-2xl text-emerald-dark">{{ title }}</h2>
-                        <button ref="closeButton" type="button" class="icon-btn" aria-label="Close" @click="emit('close')"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg></button>
+                        <h2 class="font-display text-2xl text-emerald-dark">{{ t(title) }}</h2>
+                        <button ref="closeButton" type="button" class="icon-btn" :aria-label="t('Close')" @click="emit('close')"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg></button>
                     </div>
                     <div class="p-6 md:p-8"><slot /></div>
                 </div>

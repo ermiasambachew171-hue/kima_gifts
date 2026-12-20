@@ -6,6 +6,7 @@ use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Services\DemoPaymentService;
 use App\Support\OrderAccess;
+use App\Support\StorefrontData;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -19,10 +20,9 @@ class DemoPaymentController extends Controller
         $demo->requireAvailable();
         abort_unless($order->payment_gateway === 'demo', 404);
         $this->authorize($request, $order);
-        $order->load(['items.product.attributes.options', 'addons', 'package', 'artist']);
 
         return Inertia::render('DemoPayment', [
-            'demoOrder' => $this->payload($order),
+            'demoOrder' => StorefrontData::demoPaymentOrder($order),
         ]);
     }
 
@@ -76,46 +76,4 @@ class DemoPaymentController extends Controller
         OrderAccess::grant($request, $order);
     }
 
-    /** @return array<string, mixed> */
-    private function payload(Order $order): array
-    {
-        return [
-            'id' => $order->id,
-            'orderNumber' => $order->order_number,
-            'paymentStatus' => $order->payment_status->value,
-            'statusLabel' => $order->status->label(),
-            'currency' => $order->currency,
-            'subtotal' => (float) $order->subtotal,
-            'packageFee' => (float) $order->package_fee,
-            'artistFee' => (float) $order->artist_fee,
-            'addonsFee' => (float) $order->addons_fee,
-            'deliveryFee' => (float) $order->delivery_fee,
-            'total' => (float) $order->total_amount,
-            'items' => $order->items->map(function ($item): array {
-                $options = collect($item->selected_options ?? [])->map(function ($optionId, $attributeId) use ($item): ?string {
-                    $attribute = $item->product?->attributes->firstWhere('id', (int) $attributeId);
-                    $option = $attribute?->options->firstWhere('id', (int) $optionId);
-
-                    return $attribute && $option ? $attribute->name.': '.$option->label : null;
-                })->filter()->values()->all();
-
-                return [
-                    'name' => $item->product_name,
-                    'quantity' => $item->quantity,
-                    'total' => (float) $item->total_price,
-                    'options' => $options,
-                ];
-            })->values()->all(),
-            'package' => $order->package ? ['name' => $order->package->name, 'total' => (float) $order->package_fee] : null,
-            'addons' => $order->addons->map(fn ($addon): array => [
-                'name' => $addon->name,
-                'total' => (float) $addon->unit_price,
-            ])->values()->all(),
-            'artist' => $order->artist ? [
-                'name' => $order->artist->name,
-                'service' => $order->artist_service,
-                'total' => (float) $order->artist_fee,
-            ] : null,
-        ];
-    }
 }

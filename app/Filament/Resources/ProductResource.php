@@ -12,6 +12,7 @@ use Filament\Actions\EditAction;
 use Filament\Actions\ForceDeleteAction;
 use Filament\Actions\RestoreAction;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
 use Filament\Forms\Components\Select;
@@ -37,9 +38,13 @@ use UnitEnum;
 class ProductResource extends Resource
 {
     protected static ?string $model = Product::class;
+
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-shopping-bag';
+
     protected static string|UnitEnum|null $navigationGroup = 'Catalog';
+
     protected static ?int $navigationSort = 2;
+
     protected static ?string $recordTitleAttribute = 'name';
 
     public static function form(Schema $schema): Schema
@@ -54,6 +59,17 @@ class ProductResource extends Resource
                 RichEditor::make('description')->required()->columnSpanFull(),
                 TagsInput::make('occasions')->placeholder('Add an occasion')->columnSpanFull(),
             ]),
+            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English; slugs, IDs, options, and prices stay canonical.')
+                ->schema([
+                    TextInput::make('name_am')->label('Name (Amharic)')->maxLength(255),
+                    Textarea::make('short_description_am')->label('Short description (Amharic)')->maxLength(500)->rows(3)->columnSpanFull(),
+                    Textarea::make('description_am')->label('Full description (Amharic)')->rows(5)->columnSpanFull(),
+                    KeyValue::make('occasions_am')->label('Occasion labels (Amharic)')
+                        ->keyLabel('Exact English occasion')->valueLabel('Amharic translation')
+                        ->addActionLabel('Add occasion translation')
+                        ->helperText('Keys must exactly match the English occasion tags.')
+                        ->columnSpanFull(),
+                ])->columns(2)->collapsible(),
             Section::make('Pricing, inventory & profitability')->columns(2)->schema([
                 TextInput::make('price_etb')->numeric()->minValue(0)->required(),
                 TextInput::make('price_usd')->numeric()->minValue(0)->required(),
@@ -75,13 +91,15 @@ class ProductResource extends Resource
             Section::make('Custom options')->schema([
                 Repeater::make('attributes')->relationship()->collapsible()->schema([
                     TextInput::make('name')->required(),
+                    TextInput::make('name_am')->label('Name (Amharic)'),
                     Toggle::make('is_required')->default(false),
                     Repeater::make('options')->relationship()->collapsible()->schema([
                         TextInput::make('label')->required(),
+                        TextInput::make('label_am')->label('Label (Amharic)'),
                         TextInput::make('extra_price_etb')->numeric()->minValue(0)->default(0)->required(),
                         TextInput::make('extra_price_usd')->numeric()->minValue(0)->default(0)->required(),
-                    ])->columns(3),
-                ])->columns(2)->columnSpanFull(),
+                    ])->columns(2),
+                ])->columns(3)->columnSpanFull(),
             ]),
         ]);
     }

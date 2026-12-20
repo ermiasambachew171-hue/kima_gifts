@@ -24,6 +24,10 @@ class StorefrontData
             'slug' => $category->slug,
             'description' => $category->description,
             'image' => Media::url($category->image_path),
+            'translations' => self::am([
+                'name' => $category->name_am,
+                'description' => $category->description_am,
+            ]),
         ];
     }
 
@@ -45,6 +49,10 @@ class StorefrontData
             'packageCount' => $packages->count(),
             'startingPriceEtb' => $packages->isNotEmpty() ? (float) $packages->min('price_etb') : null,
             'startingPriceUsd' => $packages->isNotEmpty() ? (float) $packages->min('price_usd') : null,
+            'translations' => self::am([
+                'name' => $occasion->name_am,
+                'description' => $occasion->description_am,
+            ]),
         ];
     }
 
@@ -100,6 +108,14 @@ class StorefrontData
                     'extraPriceUsd' => (float) $option->extra_price_usd,
                 ])->values()->all(),
             ])->values()->all(),
+            'translations' => self::am([
+                'name' => $product->name_am,
+                'shortDescription' => $product->short_description_am,
+                'description' => $product->description_am,
+                'category' => $product->category?->name_am,
+                'occasions' => $product->occasions_am ?? [],
+                'attributes' => self::productAttributeTranslations($product),
+            ]),
         ];
     }
 
@@ -118,6 +134,12 @@ class StorefrontData
             'includedServices' => $package->included_services ?? [],
             'requiresArtist' => (bool) $package->requires_artist,
             'popular' => (bool) $package->is_popular,
+            'translations' => self::am([
+                'name' => $package->name_am,
+                'tagline' => $package->tagline_am,
+                'description' => $package->description_am,
+                'includedServices' => $package->included_services_am ?? [],
+            ]),
         ];
     }
 
@@ -131,6 +153,10 @@ class StorefrontData
             'priceEtb' => (float) $addon->price_etb,
             'priceUsd' => (float) $addon->price_usd,
             'applicableTiers' => $addon->applicable_tiers ?? [],
+            'translations' => self::am([
+                'name' => $addon->name_am,
+                'description' => $addon->description_am,
+            ]),
         ];
     }
 
@@ -157,6 +183,12 @@ class StorefrontData
                 ->pluck('unavailable_date')
                 ->map(fn ($date): string => Carbon::parse($date)->toDateString())
                 ->values()->all(),
+            'translations' => self::am([
+                'name' => $artist->name_am,
+                'stageName' => $artist->stage_name_am,
+                'bio' => $artist->bio_am,
+                'services' => $artist->available_services_am ?? [],
+            ]),
         ];
     }
 
@@ -177,7 +209,42 @@ class StorefrontData
             'media' => $moment->mediaUrl(),
             'videoUrl' => $moment->video_url,
             'featured' => (bool) $moment->is_featured,
+            'translations' => self::am([
+                'title' => $moment->title_am,
+                'customerName' => $moment->customer_name_am,
+                'customerLocation' => $moment->customer_location_am,
+                'recipientCity' => $moment->recipient_city_am,
+                'artistName' => $moment->artist?->name_am,
+                'quote' => $moment->quote_am,
+            ]),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function am(array $values): array
+    {
+        return ['am' => self::present($values)];
+    }
+
+    /** @return array<string, mixed> */
+    private static function present(array $values): array
+    {
+        return array_filter($values, fn ($value): bool => is_array($value) ? $value !== [] : filled($value));
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private static function productAttributeTranslations(Product $product): array
+    {
+        return $product->attributes->mapWithKeys(function ($attribute): array {
+            $options = $attribute->options->mapWithKeys(fn ($option): array => [
+                $option->id => self::present(['label' => $option->label_am]),
+            ])->filter(fn (array $values): bool => $values !== []);
+
+            return [$attribute->id => self::present([
+                'name' => $attribute->name_am,
+                'options' => $options->all(),
+            ])];
+        })->filter(fn (array $values): bool => $values !== [])->all();
     }
 
     /** @return array<string, mixed> */
@@ -236,6 +303,13 @@ class StorefrontData
                 'note' => $history->public_note,
                 'createdAt' => $history->created_at?->toIso8601String(),
             ])->values()->all(),
+            'translations' => self::am([
+                'package' => $order->package?->name_am,
+                'artistName' => $order->artist?->name_am,
+                'artistService' => $order->artist_service
+                    ? ($order->artist?->available_services_am[$order->artist_service] ?? null)
+                    : null,
+            ]),
         ];
 
         if (! $includePrivateDelivery) {
@@ -243,5 +317,83 @@ class StorefrontData
         }
 
         return $data;
+    }
+
+    /** @return array<string, mixed> */
+    public static function demoPaymentOrder(Order $order): array
+    {
+        $order->load(['items.product.attributes.options', 'addons.packageAddon', 'package', 'artist']);
+
+        return [
+            'id' => $order->id,
+            'orderNumber' => $order->order_number,
+            'paymentStatus' => $order->payment_status->value,
+            'statusLabel' => $order->status->label(),
+            'currency' => $order->currency,
+            'subtotal' => (float) $order->subtotal,
+            'packageFee' => (float) $order->package_fee,
+            'artistFee' => (float) $order->artist_fee,
+            'addonsFee' => (float) $order->addons_fee,
+            'deliveryFee' => (float) $order->delivery_fee,
+            'total' => (float) $order->total_amount,
+            'items' => $order->items->map(function ($item): array {
+                $options = collect($item->selected_options ?? [])->map(function ($optionId, $attributeId) use ($item): ?array {
+                    $attribute = $item->product?->attributes->firstWhere('id', (int) $attributeId);
+                    $option = $attribute?->options->firstWhere('id', (int) $optionId);
+                    if (! $attribute || ! $option) return null;
+
+                    $canonical = $attribute->name.': '.$option->label;
+                    $translated = filled($attribute->name_am) || filled($option->label_am)
+                        ? ($attribute->name_am ?: $attribute->name).': '.($option->label_am ?: $option->label)
+                        : null;
+
+                    return ['canonical' => $canonical, 'translation' => $translated];
+                })->filter()->values();
+                $optionTranslations = $options->mapWithKeys(fn (array $option): array => [
+                    $option['canonical'] => $option['translation'],
+                ])->filter(fn (?string $value): bool => filled($value))->all();
+                $productNameTranslation = $item->product && $item->product->name === $item->product_name
+                    ? $item->product->name_am
+                    : null;
+
+                return [
+                    'name' => $item->product_name,
+                    'quantity' => $item->quantity,
+                    'total' => (float) $item->total_price,
+                    'options' => $options->pluck('canonical')->all(),
+                    'translations' => self::am([
+                        'name' => $productNameTranslation,
+                        'options' => $optionTranslations,
+                    ]),
+                ];
+            })->values()->all(),
+            'package' => $order->package ? [
+                'name' => $order->package->name,
+                'total' => (float) $order->package_fee,
+                'translations' => self::am(['name' => $order->package->name_am]),
+            ] : null,
+            'addons' => $order->addons->map(function ($addon): array {
+                $nameTranslation = $addon->packageAddon && $addon->packageAddon->name === $addon->name
+                    ? $addon->packageAddon->name_am
+                    : null;
+
+                return [
+                    'name' => $addon->name,
+                    'total' => (float) $addon->unit_price,
+                    'translations' => self::am(['name' => $nameTranslation]),
+                ];
+            })->values()->all(),
+            'artist' => $order->artist ? [
+                'name' => $order->artist->name,
+                'service' => $order->artist_service,
+                'total' => (float) $order->artist_fee,
+                'translations' => self::am([
+                    'name' => $order->artist->name_am,
+                    'service' => $order->artist_service
+                        ? ($order->artist->available_services_am[$order->artist_service] ?? null)
+                        : null,
+                ]),
+            ] : null,
+        ];
     }
 }

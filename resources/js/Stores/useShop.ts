@@ -1,7 +1,7 @@
 import { computed, reactive, watch } from 'vue';
 import type { CartConfig, CartItem, Currency, Product } from '@/Types';
 import { cartSubtotal, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
-import { addons, artists, packages, pageProps } from '@/Lib/data';
+import { addons, artists, canonicalProduct, packages, pageProps } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
 
 const STORAGE_KEY = 'kima-cart-v1';
@@ -70,7 +70,10 @@ let currencyRequest = 0;
 export function useShop() {
     if (!initialized && typeof window !== 'undefined') {
         initialized = true;
-        state.items = readStorage<CartItem[]>(STORAGE_KEY, []);
+        state.items = readStorage<CartItem[]>(STORAGE_KEY, []).map((item) => ({
+            ...item,
+            product: canonicalProduct(item.product),
+        }));
         state.currency = readStorage<Currency>(CURRENCY_KEY, pageProps().currency === 'USD' ? 'USD' : 'ETB');
         state.config = readSurpriseConfig();
     }
@@ -108,6 +111,9 @@ export function useShop() {
     }
 
     function addItem(product: Product, quantity = 1, selectedOptions: Record<string, number> = {}): number {
+        // Catalog records may be localized for display. Persist only the
+        // canonical server/demo record so either language can be restored.
+        product = canonicalProduct(product);
         const requested = Math.max(0, Math.floor(quantity));
         const available = Math.max(0, Math.floor(product.stock));
         const remaining = Math.max(0, available - bagQuantity(product.id));

@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { VueDatePicker } from '@vuepic/vue-datepicker';
+import { computed } from 'vue';
+import { t } from '@/Lib/i18n';
+import { amharicDateLocale } from '@/Lib/dateLocale';
+import { locale } from '@/Stores/useLocale';
 
 withDefaults(defineProps<{
     modelValue: string | null;
@@ -23,6 +27,14 @@ withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const dateLocale = computed(() => locale.value === 'am' ? amharicDateLocale : undefined);
+// String formats are intentional: vue-datepicker v14 ignores model-type when
+// formats.input is a function, which would emit display text instead of ISO.
+const formats = computed(() => ({
+    month: locale.value === 'am' ? 'MMMM' : 'MMM',
+    weekDay: locale.value === 'am' ? 'EEE' : 'EEEEEE',
+    input: locale.value === 'am' ? 'd MMMM፣ yyyy' : 'MMM dd, yyyy',
+}));
 
 function update(value: unknown): void {
     emit('update:modelValue', typeof value === 'string' ? value : '');
@@ -31,13 +43,15 @@ function update(value: unknown): void {
 
 <template>
     <VueDatePicker
+        :key="locale"
         :model-value="modelValue || null"
         model-type="yyyy-MM-dd"
-        :formats="{ input: 'MMM dd, yyyy' }"
+        :locale="dateLocale"
+        :formats="formats"
         :min-date="minDate"
         :max-date="maxDate"
         :disabled-dates="disabledDates"
-        :placeholder="placeholder"
+        :placeholder="t(placeholder)"
         :disabled="disabled"
         :auto-apply="true"
         :config="{ closeOnAutoApply: true }"

@@ -17,6 +17,7 @@ class Artist extends Model
     {
         return [
             'available_services' => 'array',
+            'available_services_am' => 'array',
             'is_available' => 'boolean',
             'is_featured' => 'boolean',
             'participation_fee_etb' => 'decimal:2',

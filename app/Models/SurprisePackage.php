@@ -14,6 +14,7 @@ class SurprisePackage extends Model
     {
         return [
             'included_services' => 'array',
+            'included_services_am' => 'array',
             'requires_artist' => 'boolean',
             'is_popular' => 'boolean',
             'is_active' => 'boolean',

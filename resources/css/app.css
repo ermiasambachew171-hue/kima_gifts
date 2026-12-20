@@ -390,3 +390,17 @@
     .mobile-liquid-nav__link--active .mobile-liquid-nav__icon-wrap,
     .mobile-liquid-nav__link:hover .mobile-liquid-nav__icon { transform: none; }
 }
+
+/* Keep locale typography ahead of Tailwind layers and scoped Vue styles. */
+html[data-locale='am'][lang='am'] {
+    --font-sans: 'Noto Sans Ethiopic', 'Nyala', 'Abyssinica SIL', sans-serif;
+    --font-display: 'Noto Sans Ethiopic', 'Nyala', 'Abyssinica SIL', sans-serif;
+}
+html[data-locale='am'][lang='am'] :is(body, button, input, select, textarea) {
+    font-family: 'Noto Sans Ethiopic', 'Nyala', 'Abyssinica SIL', sans-serif;
+}
+html[data-locale='am'][lang='am'] .font-display {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+}
+html[data-locale='am'][lang='am'] :is(.eyebrow, .footer-title) { letter-spacing: .08em; }

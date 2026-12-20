@@ -12,6 +12,8 @@ import TrackOrder from '../../resources/js/Pages/TrackOrder.vue';
 import { demoProducts } from '../../resources/js/Data/demo';
 import { legalDocuments } from '../../resources/js/Data/legal';
 import { useShop } from '../../resources/js/Stores/useShop';
+import { t } from '../../resources/js/Lib/i18n';
+import { setLocale } from '../../resources/js/Stores/useLocale';
 
 vi.mock('gsap', () => ({ default: { registerPlugin: vi.fn(), context: (callback: () => void) => { callback(); return { revert: vi.fn() }; }, utils: { toArray: () => [] }, from: vi.fn() } }));
 vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
@@ -20,6 +22,7 @@ let app: VueApp | undefined;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+    setLocale('en');
     localStorage.clear();
     sessionStorage.clear();
     document.body.innerHTML = '';
@@ -33,7 +36,7 @@ beforeEach(() => {
     shop.state.menuOpen = false;
 });
 
-afterEach(() => { app?.unmount(); app = undefined; host.remove(); });
+afterEach(() => { setLocale('en'); app?.unmount(); app = undefined; host.remove(); });
 async function mount(component: unknown, path: string) {
     window.history.pushState({}, '', path);
     app = createApp(component as never);
@@ -54,6 +57,65 @@ describe('storefront interactions', () => {
         expect(shop.state.items).toHaveLength(1);
         expect(shop.subtotal.value).toBe(2150);
         expect(document.body.textContent).toContain('Your Bag');
+    });
+
+    it('updates an existing parameterized error when the locale changes', async () => {
+        const product = demoProducts[0]!;
+        const originalStock = product.stock;
+        product.stock = 2;
+        try {
+            const shop = useShop();
+            shop.addItem(product, 1, {});
+            shop.state.cartOpen = false;
+            await mount(ProductDetail, '/products/red-rose-gift-box');
+            const increase = [...host.querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.getAttribute('aria-label') === 'Increase quantity')!;
+            increase.click();
+            await nextTick();
+            const add = [...host.querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.textContent?.includes('Add gift only'))!;
+            add.click();
+            await nextTick();
+
+            const key = 'Only {added} additional unit was added because of the current stock limit.';
+            expect(host.textContent).toContain('Only 1 additional unit was added because of the current stock limit.');
+            setLocale('am');
+            await nextTick();
+            expect(host.textContent).toContain(t(key, { added: 1 }));
+            expect(host.textContent).not.toContain('Only 1 additional unit was added because of the current stock limit.');
+            setLocale('en');
+            await nextTick();
+            expect(host.textContent).toContain('Only 1 additional unit was added because of the current stock limit.');
+        } finally {
+            setLocale('en');
+            product.stock = originalStock;
+        }
+    });
+
+    it('re-resolves attribute names in an existing error after a locale switch', async () => {
+        const attribute = demoProducts[0]!.attributes[0]!;
+        const originalOptions = attribute.options;
+        attribute.options = [];
+        try {
+            await mount(ProductDetail, '/products/red-rose-gift-box');
+            const add = [...host.querySelectorAll<HTMLButtonElement>('button')]
+                .find((button) => button.textContent?.includes('Add gift only'))!;
+            add.click();
+            await nextTick();
+            expect(host.textContent).toContain('Please choose flower count.');
+
+            setLocale('am');
+            await nextTick();
+            expect(host.textContent).toContain(t('Please choose {attribute}.', { attribute: 'የሮዝ ብዛት' }));
+            expect(host.textContent).not.toContain('Please choose flower count.');
+
+            setLocale('en');
+            await nextTick();
+            expect(host.textContent).toContain('Please choose flower count.');
+        } finally {
+            setLocale('en');
+            attribute.options = originalOptions;
+        }
     });
 
     it('filters the catalog from the search field', async () => {
@@ -154,6 +216,24 @@ describe('storefront interactions', () => {
         expect(shop.state.config.packageSlug).toBe('standard-surprise');
         expect(shop.state.config.addonIds).toEqual([1]);
         expect(host.textContent).toContain('ETB 3,250');
+    });
+
+    it('keeps gift options, quantity, and add action together in one control rail', async () => {
+        await mount(SurprisePackages, '/surprise-packages');
+        const cake = [...host.querySelectorAll<HTMLElement>('article.gift-editor')]
+            .find((article) => article.textContent?.includes('Celebration Birthday Cake'))!;
+        const rail = cake.querySelector<HTMLElement>(':scope > .gift-editor__controls')!;
+
+        expect(rail).not.toBeNull();
+        expect(rail.querySelectorAll(':scope > .gift-editor__attribute')).toHaveLength(2);
+        expect(rail.querySelectorAll(':scope > .app-select')).toHaveLength(0);
+        expect(rail.querySelectorAll('.gift-editor__attribute .app-select')).toHaveLength(2);
+        expect(rail.querySelector(':scope > .gift-editor__quantity')).not.toBeNull();
+        expect(rail.querySelector(':scope > .gift-editor__add')?.textContent).toContain('Add gift');
+        expect(rail.textContent).toContain('Cake Flavor');
+        expect(rail.textContent).toContain('Size');
+        expect(rail.textContent).toContain('Quantity');
+        expect(host.querySelector('.order-summary')).not.toBeNull();
     });
 
     it('caps gift quantities across the bag and supports removal from the picker', async () => {
@@ -269,6 +349,14 @@ describe('storefront interactions', () => {
         expect(host.textContent).toContain('Local demo order — no real payment occurred.');
         expect(host.textContent).toContain('No Chapa request or real charge occurred.');
         expect(host.textContent).not.toContain('Your secure Chapa payment has been confirmed.');
+        expect(host.textContent).toContain('Live Song Performance');
+        setLocale('am');
+        await nextTick();
+        expect(host.textContent).toContain('የቀጥታ ዘፈን ትዕይንት');
+        expect(host.textContent).not.toContain('Live Song Performance');
+        setLocale('en');
+        await nextTick();
+        expect(host.textContent).toContain('Live Song Performance');
     });
 
     it('requires an artist before continuing a VIP surprise', async () => {

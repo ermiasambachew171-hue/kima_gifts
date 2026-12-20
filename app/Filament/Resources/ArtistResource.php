@@ -11,6 +11,7 @@ use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\KeyValue;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
@@ -30,9 +31,13 @@ use UnitEnum;
 class ArtistResource extends Resource
 {
     protected static ?string $model = Artist::class;
+
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-microphone';
+
     protected static string|UnitEnum|null $navigationGroup = 'Experiences';
+
     protected static ?int $navigationSort = 1;
+
     protected static ?string $recordTitleAttribute = 'name';
 
     public static function form(Schema $schema): Schema
@@ -50,6 +55,17 @@ class ArtistResource extends Resource
                 TextInput::make('preview_video_url')->url()->maxLength(255),
                 TagsInput::make('available_services')->required()->columnSpanFull(),
             ]),
+            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English.')
+                ->schema([
+                    TextInput::make('name_am')->label('Name (Amharic)'),
+                    TextInput::make('stage_name_am')->label('Stage name (Amharic)'),
+                    Textarea::make('bio_am')->label('Biography (Amharic)')->rows(5)->columnSpanFull(),
+                    KeyValue::make('available_services_am')->label('Available services (Amharic)')
+                        ->keyLabel('Exact English service')->valueLabel('Amharic translation')
+                        ->addActionLabel('Add service translation')
+                        ->helperText('Keys must exactly match the English available services. The canonical service is still sent for booking validation.')
+                        ->columnSpanFull(),
+                ])->columns(2)->collapsible(),
             Section::make('Booking')->columns(2)->schema([
                 TextInput::make('participation_fee_etb')->numeric()->minValue(0)->required(),
                 TextInput::make('participation_fee_usd')->numeric()->minValue(0)->required(),
