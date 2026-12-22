@@ -50,7 +50,10 @@ class StorefrontController extends Controller
 
     public function packages(): Response
     {
-        return Inertia::render('SurprisePackages', $this->packageData());
+        return Inertia::render('SurprisePackages', [
+            ...$this->packageData(),
+            'products' => $this->products()->get()->map(StorefrontData::product(...))->values(),
+        ]);
     }
 
     public function occasion(string $slug): Response

@@ -107,6 +107,24 @@ class OccasionCatalogTest extends TestCase
         $this->get('/occasions/missing')->assertNotFound();
     }
 
+    public function test_surprise_packages_page_exposes_active_products_and_their_filter_and_option_data(): void
+    {
+        $attribute = $this->weddingProduct->attributes()->create(['name' => 'Packaging', 'is_required' => true]);
+        $attribute->options()->create(['label' => 'Luxury Gold', 'extra_price_etb' => 150, 'extra_price_usd' => 3]);
+
+        $this->get('/surprise-packages')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('SurprisePackages')
+            ->has('products', 2)
+            ->where('products.0.slug', 'holiday-chocolates')
+            ->where('products.0.categorySlug', 'gifts')
+            ->where('products.1.slug', 'wedding-roses')
+            ->where('products.1.category', 'Gifts')
+            ->where('products.1.categorySlug', 'gifts')
+            ->where('products.1.attributes.0.name', 'Packaging')
+            ->where('products.1.attributes.0.options.0.label', 'Luxury Gold')
+            ->has('packages', 2));
+    }
+
     public function test_quote_enforces_occasion_package_addon_and_artist_membership(): void
     {
         $this->postJson('/api/v1/cart/calculate', $this->quotePayload([
