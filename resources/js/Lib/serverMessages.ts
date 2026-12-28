@@ -16,6 +16,18 @@ function productNamed(name: string): ProductMatch | undefined {
     return [...catalog, ...bag].find((match) => match.canonical.name === name);
 }
 
+function namedProductMessage(
+    message: string,
+    productName: string,
+    template: string,
+    replacements: Record<string, TranslationReplacement> = {},
+): string {
+    const product = productNamed(productName);
+    return product
+        ? t(template, { ...replacements, name: product.display.name, product: product.display.name })
+        : t(message, replacements);
+}
+
 /** Translate recognized server templates and canonical catalog values only. */
 export function serverMessage(
     message: string | null | undefined,
@@ -30,11 +42,31 @@ export function serverMessage(
         }) : t(message, replacements);
     }
 
+    match = message.match(/^Choose valid options for (.+)\.$/);
+    if (match) return namedProductMessage(message, match[1]!, 'Choose valid options for {name}.', replacements);
+
     match = message.match(/^Choose (.+?) for (.+)\.$/);
     if (match) return attributeMessage(message, match[1]!, match[2]!, false, replacements);
 
     match = message.match(/^Invalid (.+?) option for (.+)\.$/);
     if (match) return attributeMessage(message, match[1]!, match[2]!, true, replacements);
+
+    match = message.match(/^No additional stock is available for (.+)\.$/);
+    if (match) return namedProductMessage(message, match[1]!, 'No additional stock is available for {name}.', replacements);
+
+    match = message.match(/^Each gift configuration is limited to (\d+) units of (.+)\.$/);
+    if (match) return namedProductMessage(message, match[2]!, 'Each gift configuration is limited to {count} units of {name}.', {
+        ...replacements, count: Number(match[1]),
+    });
+
+    match = message.match(/^The selected configuration for (.+) conflicts with another bag line\. Review your bag\.$/);
+    if (match) return namedProductMessage(message, match[1]!, 'The selected configuration for {name} conflicts with another bag line. Review your bag.', replacements);
+
+    match = message.match(/^(.+) is locked in this bundle and cannot be added as an extra\.$/);
+    if (match) return namedProductMessage(message, match[1]!, '{name} is locked in this bundle and cannot be added as an extra.', replacements);
+
+    match = message.match(/^(.+) is not eligible as an extra for this occasion\.$/);
+    if (match) return namedProductMessage(message, match[1]!, '{name} is not eligible as an extra for this occasion.', replacements);
 
     return t(message, replacements);
 }

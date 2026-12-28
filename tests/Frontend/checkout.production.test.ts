@@ -207,6 +207,46 @@ describe('production occasion checkout server quotes', () => {
         expect(aside).toContain('ETB 7,300');
     });
 
+    it('re-quotes and submits an extra edited after checkout mounted', async () => {
+        const { shop, deliveryDate } = selectStandard();
+        const cake = demoProducts.find((item) => item.id === 3)!;
+        shop.addItem(cake, 2, { 201: 2011, 202: 2021 }, { openCart: false });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        const originalKey = shop.state.items.find((item) => !item.packageSlug)!.key;
+        await resolveQuote();
+        expect(host.textContent).toContain('Server-verified total');
+
+        expect(shop.updateItemOptions(originalKey, { 201: 2012, 202: 2022 })).toBe(true);
+        await vi.advanceTimersByTimeAsync(250);
+        await flush();
+        expect(deferredQuotes).toHaveLength(2);
+        expect(deferredQuotes[1]!.body).toMatchObject({
+            items: [{ product_id: 3, quantity: 2, options: { 201: 2012, 202: 2022 } }],
+        });
+        expect(host.textContent).not.toContain('Server-verified total');
+        const editedQuoteTotal = quoteResponse();
+        await resolveQuote(editedQuoteTotal);
+        expect(host.textContent).toContain('Server-verified total');
+        expect(host.querySelector('aside')?.textContent).toContain('ETB 5,900');
+        expect(host.querySelector('aside')?.textContent).toContain('Red Velvet');
+        expect(host.querySelector('aside')?.textContent).toContain('2 KG');
+
+        await reviewValidOrder();
+        const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(false);
+        payment.click();
+        await flush();
+        expect(postMock).toHaveBeenCalledOnce();
+        expect(postMock.mock.calls[0]![1]).toMatchObject({
+            items: [{ product_id: 3, quantity: 2, options: { 201: 2012, 202: 2022 } }],
+        });
+    });
+
     it('refreshes stale display data from the canonical server catalog', async () => {
         const { shop } = selectStandard(true);
         const extra = shop.state.items.find((item) => !item.packageSlug)!;

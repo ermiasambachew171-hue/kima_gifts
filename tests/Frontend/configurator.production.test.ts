@@ -12,6 +12,7 @@ vi.mock('@/Lib/environment', () => ({
 import OccasionBundleConfigurator from '../../resources/js/Components/OccasionBundleConfigurator.vue';
 import { demoArtists, demoHolidayOccasions, demoHolidayPackages } from '../../resources/js/Data/demo';
 import { setPageProps } from '../../resources/js/Lib/page';
+import { formatMoney } from '../../resources/js/Lib/pricing';
 import { useShop } from '../../resources/js/Stores/useShop';
 import { catalogPackages, installCatalog } from './helpers';
 
@@ -115,6 +116,104 @@ describe('production occasion bundle configurator', () => {
         const extra = shop.state.items.find((item) => !item.packageSlug && item.product.id === 3);
         expect(extra?.selectedOptions).toEqual({ 201: 2012, 202: 2022 });
         expect(shop.state.items.filter((item) => item.packageSlug)).toHaveLength(5);
+    });
+
+    it('recalculates and deletes an added configuration while preserving locked presets and quote payloads', async () => {
+        const shop = useShop();
+        await mount();
+        await click('Gena / Christmas Gold Bundle');
+        const card = host.querySelector<HTMLElement>('[data-extra-gift][data-product-id="3"]')!;
+        const selects = card.querySelectorAll<HTMLSelectElement>('select');
+        selects[0]!.value = '2011';
+        selects[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+        selects[1]!.value = '2021';
+        selects[1]!.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+        const quantity = card.querySelector<HTMLInputElement>('input[type="number"]')!;
+        quantity.value = '2';
+        quantity.dispatchEvent(new Event('input', { bubbles: true }));
+        await nextTick();
+        [...card.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Add extra'))!.click();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(300);
+        await nextTick();
+
+        let row = host.querySelector<HTMLElement>('[data-added-extra][data-product-id="3"]')!;
+        expect(row).not.toBeNull();
+        expect(row.querySelector('[data-delete-extra]')).not.toBeNull();
+        expect(row.querySelector('[data-extra-unit-price]')?.textContent).toBe(formatMoney(1950, 'ETB'));
+        expect(row.querySelector('[data-extra-line-total]')?.textContent).toBe(formatMoney(3900, 'ETB'));
+        const initialSubtotal = shop.subtotal.value;
+        const initialTotal = shop.total.value;
+        const initialQuoteCount = fetchMock.mock.calls.length;
+
+        const flavor = row.querySelector<HTMLSelectElement>('[data-added-attribute-id="201"]')!;
+        flavor.value = '2012';
+        flavor.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+        row = host.querySelector<HTMLElement>('[data-added-extra][data-product-id="3"]')!;
+        const size = row.querySelector<HTMLSelectElement>('[data-added-attribute-id="202"]')!;
+        size.value = '2022';
+        size.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+
+        const extra = shop.state.items.find((item) => !item.packageSlug && item.product.id === 3)!;
+        expect(extra.selectedOptions).toEqual({ 201: 2012, 202: 2022 });
+        expect(shop.subtotal.value).toBe(initialSubtotal + 2000);
+        expect(shop.total.value).toBe(initialTotal + 2000);
+        row = host.querySelector<HTMLElement>('[data-added-extra][data-product-id="3"]')!;
+        expect(row.querySelector('[data-extra-unit-price]')?.textContent).toBe(formatMoney(2950, 'ETB'));
+        expect(row.querySelector('[data-extra-line-total]')?.textContent).toBe(formatMoney(5900, 'ETB'));
+        expect(row.textContent).toContain('Cake Flavor: Red Velvet');
+        expect(row.textContent).toContain('Size: 2 KG');
+        expect(host.querySelector('section[aria-labelledby="occasion-summary-title"]')?.textContent).toContain(formatMoney(shop.total.value, 'ETB'));
+
+        await vi.advanceTimersByTimeAsync(300);
+        await nextTick();
+        expect(fetchMock.mock.calls.length).toBeGreaterThan(initialQuoteCount);
+        const quoteCall = fetchMock.mock.calls.at(-1)!;
+        const quoteBody = JSON.parse(String(quoteCall[1]?.body));
+        expect(quoteBody.items).toEqual([{ product_id: 3, quantity: 2, options: { 201: 2012, 202: 2022 } }]);
+
+        const lockedBefore = shop.state.items.filter((item) => item.locked).map((item) => item.key);
+        row.querySelector<HTMLButtonElement>('[data-delete-extra]')!.click();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(300);
+        await nextTick();
+        expect(shop.state.items.some((item) => !item.packageSlug && item.product.id === 3)).toBe(false);
+        expect(shop.state.items.filter((item) => item.locked).map((item) => item.key)).toEqual(lockedBefore);
+        expect(shop.subtotal.value).toBe(initialSubtotal - 3900);
+        expect(host.querySelector('[data-added-extra][data-product-id="3"]')).toBeNull();
+        const deleteQuote = JSON.parse(String(fetchMock.mock.calls.at(-1)![1]?.body));
+        expect(deleteQuote.items).toEqual([]);
+    });
+
+    it('restores the previous required option and leaves the quote untouched after an invalid edit', async () => {
+        const shop = useShop();
+        await mount();
+        await click('Gena / Christmas Gold Bundle');
+        const card = host.querySelector<HTMLElement>('[data-extra-gift][data-product-id="3"]')!;
+        const selects = card.querySelectorAll<HTMLSelectElement>('select');
+        selects[0]!.value = '2011';
+        selects[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+        selects[1]!.value = '2021';
+        selects[1]!.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+        [...card.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Add extra'))!.click();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(300);
+        await nextTick();
+        const before = JSON.parse(JSON.stringify(shop.state.items));
+        const quoteCount = fetchMock.mock.calls.length;
+        const row = host.querySelector<HTMLElement>('[data-added-extra][data-product-id="3"]')!;
+        const flavor = row.querySelector<HTMLSelectElement>('[data-added-attribute-id="201"]')!;
+        flavor.value = '0';
+        flavor.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+        expect(flavor.value).toBe('2011');
+        expect(shop.state.items).toEqual(before);
+        expect(fetchMock.mock.calls.length).toBe(quoteCount);
+        expect(host.textContent).toContain('Choose valid options for Celebration Birthday Cake.');
     });
 
     it('fails closed for an invalid administrator preset instead of creating a partial bundle', async () => {

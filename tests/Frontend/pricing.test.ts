@@ -105,4 +105,77 @@ describe('persistent gift bag', () => {
         shop.addItem(rose, 1, flowerOption(rose, 0));
         expect(shop.subtotal.value).toBe(rose.priceUsd + rose.attributes[0]!.options[0]!.extraPriceUsd + rose.attributes[1]!.options[0]!.extraPriceUsd);
     });
+
+    it('recalculates a configured line and the bag totals when its options change', () => {
+        const shop = useShop();
+        const initial = flowerOption(rose, 0);
+        const updated = flowerOption(rose, 1);
+        shop.addItem(rose, 2, initial);
+        const key = shop.state.items[0]!.key;
+        const initialSubtotal = shop.subtotal.value;
+
+        expect(shop.updateItemOptions(key, updated)).toBe(true);
+        const line = shop.state.items[0]!;
+        expect(line.selectedOptions).toEqual(updated);
+        expect(line.key).not.toBe(key);
+        expect(shop.unitPrice(line)).toBe(shop.unitPrice({ ...line, selectedOptions: initial }) + 500);
+        expect(shop.subtotal.value).toBe(initialSubtotal + 1000);
+        expect(shop.total.value).toBe(shop.subtotal.value);
+    });
+
+    it('keeps server-owned locked lines read-only during extra mutations', () => {
+        const shop = useShop();
+        shop.state.items.push({
+            key: 'package-locked-rose', product: rose, quantity: 1, selectedOptions: flowerOption(rose, 0),
+            packageItemId: 9001, packageSlug: 'administrator-bundle', locked: true,
+        });
+        const before = JSON.parse(JSON.stringify(shop.state.items));
+
+        expect(shop.updateItemOptions('package-locked-rose', flowerOption(rose, 1))).toBe(false);
+        shop.removeItem('package-locked-rose');
+        expect(shop.state.items).toEqual(before);
+    });
+
+    it('rejects missing, unknown, and over-stock option updates without changing the line', () => {
+        const shop = useShop();
+        const initial = flowerOption(rose, 0);
+        shop.addItem(rose, 2, initial);
+        const line = shop.state.items[0]!;
+        const before = JSON.parse(JSON.stringify(shop.state.items));
+
+        expect(shop.updateItemOptions(line.key, {})).toBe(false);
+        expect(shop.state.items).toEqual(before);
+        expect(shop.state.mutationError).toContain('Choose valid options');
+        expect(shop.updateItemOptions(line.key, { ...initial, [rose.attributes[0]!.id]: 999999 })).toBe(false);
+        expect(shop.state.items).toEqual(before);
+
+        line.product = { ...line.product, stock: 1 };
+        const overStockBefore = JSON.parse(JSON.stringify(shop.state.items));
+        expect(shop.updateItemOptions(line.key, flowerOption(rose, 1))).toBe(false);
+        expect(shop.state.items).toEqual(overStockBefore);
+        expect(shop.state.mutationError).toContain('Only 1 units are available');
+    });
+
+    it('merges matching configurations only after checking their combined line limit', () => {
+        const shop = useShop();
+        const first = flowerOption(rose, 0);
+        const second = flowerOption(rose, 1);
+        const ampleStock = { ...rose, stock: 100 };
+        shop.addItem(ampleStock, 2, first);
+        shop.addItem(ampleStock, 3, second);
+        const firstKey = shop.state.items[0]!.key;
+
+        expect(shop.updateItemOptions(firstKey, second)).toBe(true);
+        expect(shop.state.items).toHaveLength(1);
+        expect(shop.state.items[0]).toMatchObject({ quantity: 5, selectedOptions: second });
+        expect(shop.subtotal.value).toBe(5 * shop.unitPrice(shop.state.items[0]!));
+
+        shop.clearCart();
+        shop.addItem(ampleStock, 50, first);
+        shop.addItem(ampleStock, 1, second);
+        const before = JSON.parse(JSON.stringify(shop.state.items));
+        expect(shop.updateItemOptions(shop.state.items[0]!.key, second)).toBe(false);
+        expect(shop.state.items).toEqual(before);
+        expect(shop.state.mutationError).toContain('limited to 50');
+    });
 });

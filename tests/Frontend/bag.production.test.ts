@@ -107,6 +107,31 @@ describe('shared occasion bag', () => {
         expect(drawer().textContent).toContain('Your bag is waiting');
     });
 
+    it('shows selected options and recalculates the shared bag after an extra edit', async () => {
+        const { shop } = selectBundle();
+        const cake = catalogProducts.find((item) => item.id === 3)!;
+        const initial = { 201: 2011, 202: 2021 };
+        const updated = { 201: 2012, 202: 2022 };
+        shop.addItem(cake, 2, initial, { openCart: false });
+        const key = shop.state.items.find((item) => !item.packageSlug)!.key;
+        await mount();
+
+        expect(drawer().textContent).toContain('Cake Flavor: Vanilla Berry');
+        expect(drawer().textContent).toContain('Size: 1 KG');
+        const initialTotal = shop.total.value;
+        expect(shop.updateItemOptions(key, updated)).toBe(true);
+        await nextTick();
+
+        expect(drawer().textContent).toContain('Cake Flavor: Red Velvet');
+        expect(drawer().textContent).toContain('Size: 2 KG');
+        expect(drawer().textContent).not.toContain('Cake Flavor: Vanilla Berry');
+        expect(drawer().textContent).toContain(formatMoney(shop.total.value, 'ETB'));
+        expect(shop.total.value).toBe(initialTotal + 2000);
+        const labels = [...drawer().querySelectorAll('[data-cart-option-summary]')].map((element) => element.textContent).join(' ');
+        expect(labels).toContain('Cake Flavor: Red Velvet');
+        expect(labels).toContain('Size: 2 KG');
+    });
+
     it('synchronizes complete presets atomically and rejects duplicate products without changing the bag', () => {
         const { shop } = selectBundle();
         shop.addItem(catalogProducts.find((item) => item.id === 106)!, 1, {}, { openCart: false });

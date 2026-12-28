@@ -305,6 +305,67 @@ export function useShop() {
         state.mutationError = null;
     }
 
+    function updateItemOptions(key: string, selectedOptions: Record<string, number>): boolean {
+        const itemIndex = state.items.findIndex((entry) => entry.key === key);
+        if (itemIndex < 0) return false;
+        const item = state.items[itemIndex]!;
+        if (item.locked || item.packageSlug) return false;
+        if (!canonicalCatalogProduct(item.product)) {
+            state.mutationError = 'This gift is no longer available in the current catalog.';
+            return false;
+        }
+        const product = canonicalProduct(item.product);
+        state.mutationError = extraMutationError(product);
+        if (state.mutationError) return false;
+        const options = normalizedExtraOptions(product, selectedOptions);
+        if (!options) {
+            state.mutationError = `Choose valid options for ${product.name}.`;
+            return false;
+        }
+
+        // Option changes retain the aggregate quantity. Recheck it against the
+        // runtime catalog so a stale saved bag cannot bypass stock limits.
+        const available = Math.max(0, Math.floor(product.stock));
+        if (bagQuantity(product.id) > available) {
+            state.mutationError = `Only ${available} units are available across the bundle and all extra configurations of ${product.name}.`;
+            return false;
+        }
+        const nextOptionKey = optionKey(options);
+        const nextKey = `${product.id}:${nextOptionKey}`;
+        const existingIndex = state.items.findIndex((entry, index) => {
+            if (index === itemIndex || entry.locked || entry.packageSlug || entry.product.id !== product.id) return false;
+            const existingOptions = normalizeOptionSelection(product, entry.selectedOptions, 'reject');
+            return !!existingOptions && optionKey(existingOptions) === nextOptionKey;
+        });
+        // A legacy/forged key must never cause two different configurations to
+        // share a Vue key or cause the wrong line to be removed.
+        if (state.items.some((entry, index) => index !== itemIndex && index !== existingIndex && entry.key === nextKey)) {
+            state.mutationError = `The selected configuration for ${product.name} conflicts with another bag line. Review your bag.`;
+            return false;
+        }
+
+        if (existingIndex >= 0) {
+            const existing = state.items[existingIndex]!;
+            const combined = existing.quantity + item.quantity;
+            if (combined > 50) {
+                state.mutationError = `Each gift configuration is limited to 50 units of ${product.name}.`;
+                return false;
+            }
+            // All checks are complete before either line is changed.
+            existing.key = nextKey;
+            existing.product = product;
+            existing.selectedOptions = options;
+            existing.quantity = combined;
+            state.items = state.items.filter((_, index) => index !== itemIndex);
+        } else {
+            item.key = nextKey;
+            item.product = product;
+            item.selectedOptions = options;
+        }
+        state.mutationError = null;
+        return true;
+    }
+
     function removeItem(key: string): void {
         const item = state.items.find((entry) => entry.key === key);
         if (item?.packageSlug || item?.locked) return;
@@ -378,6 +439,7 @@ export function useShop() {
         total,
         addItem,
         updateQuantity,
+        updateItemOptions,
         removeItem,
         syncPackageItems,
         removePackage,

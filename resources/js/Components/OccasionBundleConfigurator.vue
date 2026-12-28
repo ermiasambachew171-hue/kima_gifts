@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { AlertCircle, ArrowRight, Check, Crown, Gem, LockKeyhole, Plus, ShieldCheck, Sparkles, Truck, UserRound } from 'lucide-vue-next';
-import type { Artist, CartTotals, Occasion, Product, SurprisePackage, SurpriseTier } from '@/Types';
+import { AlertCircle, ArrowRight, Check, Crown, Gem, LockKeyhole, Plus, ShieldCheck, Sparkles, Trash2, Truck, UserRound } from 'lucide-vue-next';
+import type { Artist, CartItem, CartTotals, Occasion, Product, SurprisePackage, SurpriseTier } from '@/Types';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
 import AppSelect from '@/Components/UI/AppSelect.vue';
 import FormField from '@/Components/UI/FormField.vue';
 import { t } from '@/Lib/i18n';
 import {
-    allPackages, allProducts, artistServiceOptions, artists, occasionPackageServiceLabel,
+    allPackages, allProducts, artistServiceOptions, artists, localizedProduct, occasionPackageServiceLabel,
 } from '@/Lib/data';
 import { previewMode } from '@/Lib/environment';
+import { serverMessage } from '@/Lib/serverMessages';
 import { tomorrowStoreDateInput } from '@/Lib/dateLocale';
 import { formatMoney, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
 import { normalizePresetOptions } from '@/Lib/options';
@@ -23,7 +24,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ checkout: [] }>();
 
-const { state, subtotal, packageFee: estimatedPackageFee, serviceFee: estimatedServiceFee, artistFee: estimatedArtistFee, deliveryFee, addItem, syncPackageItems } = useShop();
+const {
+    state, subtotal, packageFee: estimatedPackageFee, serviceFee: estimatedServiceFee,
+    artistFee: estimatedArtistFee, deliveryFee, addItem, updateItemOptions, removeItem,
+    syncPackageItems, unitPrice,
+} = useShop();
 const bundles = computed(() => props.catalogPackages.filter((item) => item.type === 'gift_bundle'));
 const tierOrder: Record<SurpriseTier, number> = { standard: 0, vip: 1, vvip: 2 };
 const tiers = computed(() => allPackages()
@@ -140,6 +145,7 @@ const visibleExtras = computed(() => {
 const extraOptions = reactive<Record<number, Record<string, number>>>({});
 const extraQuantities = reactive<Record<number, number>>({});
 const extraError = ref('');
+const extraEditError = ref('');
 const extraNotice = ref('');
 const bundleNotice = ref('');
 const tierError = ref('');
@@ -155,7 +161,21 @@ watch(extrasCatalog, (products) => {
         if (!extraQuantities[product.id]) extraQuantities[product.id] = 1;
     }
 }, { immediate: true });
-watch([extraSearch, extraCategory], () => { extraError.value = ''; extraNotice.value = ''; });
+watch([extraSearch, extraCategory], () => { extraError.value = ''; extraEditError.value = ''; extraNotice.value = ''; });
+
+const addedExtras = computed(() => state.items
+    .filter((item) => !item.packageSlug && !item.locked)
+    .map((item) => {
+        const product = localizedProduct(item.product);
+        const unit = unitPrice(item);
+        return {
+            item,
+            product,
+            unitPrice: unit,
+            lineTotal: unit * item.quantity,
+            optionLabel: optionSummary(product, item.selectedOptions),
+        };
+    }));
 
 function extraBagQuantity(productId: number): number {
     return state.items.filter((item) => !item.packageSlug && item.product.id === productId)
@@ -163,6 +183,7 @@ function extraBagQuantity(productId: number): number {
 }
 function addExtra(product: Product): void {
     extraError.value = '';
+    extraEditError.value = '';
     extraNotice.value = '';
     if (!selectedBundle.value) {
         extraError.value = t('Choose a gift bundle before adding extras.');
@@ -193,6 +214,37 @@ function addExtra(product: Product): void {
         ? t('{count} × {name} added as an optional extra.', { count: added, name: product.name })
         : t('Only {count} × {name} could be added within the stock and configuration limits.', { count: added, name: product.name });
     state.cartOpen = false;
+}
+
+function changeExtraOption(item: CartItem, attributeId: number, event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const previous = item.selectedOptions[attributeId] ?? 0;
+    const selected = Number(select.value);
+    const next = { ...item.selectedOptions };
+    // Zero is the UI's "no choice" value. Required attributes are rejected by
+    // the store; optional attributes omit the key when no option is selected.
+    if (selected === 0) delete next[attributeId];
+    else next[attributeId] = selected;
+    extraError.value = '';
+    extraEditError.value = '';
+    extraNotice.value = '';
+    if (!updateItemOptions(item.key, next)) {
+        extraEditError.value = state.mutationError ?? t('Choose valid options for {name}.', { name: item.product.name });
+        // The reactive value did not change, so explicitly restore the DOM
+        // selector as well as preserving the canonical saved option map.
+        select.value = String(previous);
+        return;
+    }
+    extraNotice.value = t('{name} options and price updated.', { name: item.product.name });
+}
+
+function deleteExtra(item: CartItem): void {
+    if (item.locked || item.packageSlug) return;
+    extraError.value = '';
+    extraEditError.value = '';
+    extraNotice.value = '';
+    removeItem(item.key);
+    extraNotice.value = t('{name} removed from your extras.', { name: item.product.name });
 }
 
 function selectBundle(slug: string): void {
@@ -226,6 +278,7 @@ function selectBundle(slug: string): void {
             : '';
     tierError.value = '';
     extraError.value = '';
+    extraEditError.value = '';
     extraNotice.value = '';
     state.cartOpen = false;
 }
@@ -440,7 +493,7 @@ async function continueToCheckout(): Promise<void> {
                     <label><span class="field-label">{{ t('Search extra gifts') }}</span><input v-model="extraSearch" type="search" class="field" :placeholder="t('Search by gift or category')" /></label>
                     <label><span class="field-label">{{ t('Gift category') }}</span><select v-model="extraCategory" class="field"><option v-for="option in categoryOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></label>
                 </div>
-                <p v-if="extraError" class="mt-3 flex items-center gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert"><AlertCircle class="h-4 w-4" />{{ extraError }}</p>
+                <p v-if="extraError" class="mt-3 flex items-center gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert"><AlertCircle class="h-4 w-4" />{{ serverMessage(extraError) }}</p>
                 <p v-if="extraNotice" class="mt-3 rounded-xl bg-emerald/10 p-3 text-sm text-emerald-dark" aria-live="polite">{{ extraNotice }}</p>
                 <div v-if="visibleExtras.length" class="compact-scroll mt-4 max-h-[400px] overflow-y-auto overscroll-contain pr-2" data-extras-scroll tabindex="0" role="region" :aria-label="t('Optional extras')">
                     <div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -465,6 +518,29 @@ async function continueToCheckout(): Promise<void> {
                     </div>
                 </div>
                 <div v-else class="mt-4 rounded-2xl border border-dashed border-charcoal/20 p-6 text-center text-sm text-charcoal/55">{{ t('No extra gifts match those filters.') }}</div>
+
+                <div v-if="addedExtras.length" class="mt-5 rounded-2xl border border-gold/25 bg-gold/5 p-4" data-added-extras>
+                    <div class="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                        <div><h3 class="font-display text-xl text-emerald-dark">{{ t('Added extras') }}</h3><p class="mt-1 max-w-2xl text-xs leading-5 text-charcoal/55">{{ t('Change an option to recalculate this gift and the occasion total. Each configuration has its own delete button.') }}</p></div>
+                        <span class="shrink-0 rounded-full bg-white px-3 py-1 text-[10px] font-bold text-gold-dark">{{ t('{count} configurations', { count: addedExtras.length }) }}</span>
+                    </div>
+                    <p v-if="extraEditError" class="mt-3 flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert"><AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />{{ serverMessage(extraEditError) }}</p>
+                    <div class="mt-4 space-y-3">
+                        <article v-for="(row, index) in addedExtras" :key="row.item.key" class="rounded-xl border border-charcoal/10 bg-white p-3 shadow-sm" data-added-extra :data-line-key="row.item.key" :data-product-id="row.product.id">
+                            <div class="flex flex-col gap-3 sm:flex-row sm:items-start">
+                                <img :src="row.product.image" :alt="row.product.name" class="h-16 w-16 shrink-0 rounded-lg object-cover" />
+                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><h4 class="font-display text-lg leading-6 text-emerald-dark">{{ row.product.name }}</h4><span class="rounded-full bg-emerald/10 px-2 py-0.5 text-[10px] font-bold text-emerald-dark">{{ t('Qty {count}', { count: row.item.quantity }) }}</span></div><p v-if="row.optionLabel" class="mt-1 text-[11px] leading-5 text-gold-dark" data-added-option-summary>{{ row.optionLabel }}</p><p v-else class="mt-1 text-[11px] text-charcoal/45">{{ t('No options selected') }}</p></div>
+                                <div class="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end">
+                                    <div class="text-right"><p class="text-[10px] font-bold uppercase tracking-wider text-charcoal/40">{{ t('Unit price') }}</p><p class="text-sm font-bold text-emerald-dark" data-extra-unit-price>{{ money(row.unitPrice) }}</p><p class="mt-1 text-[10px] text-charcoal/45">{{ t('Line total') }} · <span class="font-bold text-emerald-dark" data-extra-line-total>{{ money(row.lineTotal) }}</span></p></div>
+                                    <button type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 transition hover:bg-red-50" :aria-label="t('Delete {name} configuration {number}', { name: row.product.name, number: index + 1 })" :data-delete-extra="row.item.key" @click="deleteExtra(row.item)"><Trash2 class="h-4 w-4" />{{ t('Delete') }}</button>
+                                </div>
+                            </div>
+                            <div v-if="row.product.attributes.length" class="mt-3 grid gap-2 sm:grid-cols-2">
+                                <label v-for="attribute in row.product.attributes" :key="attribute.id" class="min-w-0"><span class="field-label">{{ attribute.name }}<template v-if="attribute.required"> *</template></span><select class="field" :value="row.item.selectedOptions[attribute.id] ?? 0" :aria-label="t('Choose {attribute} for {product} configuration {number}', { attribute: attribute.name, product: row.product.name, number: index + 1 })" :data-added-attribute-id="attribute.id" @change="changeExtraOption(row.item, attribute.id, $event)"><option :value="0">{{ attribute.required ? `${attribute.name} *` : t('No option') }}</option><option v-for="option in attribute.options" :key="option.id" :value="option.id">{{ option.label }}<template v-if="state.currency === 'USD' ? option.extraPriceUsd : option.extraPriceEtb"> · +{{ money(state.currency === 'USD' ? option.extraPriceUsd : option.extraPriceEtb) }}</template></option></select></label>
+                            </div>
+                        </article>
+                    </div>
+                </div>
             </section>
 
             <section id="occasion-tier" class="scroll-mt-28 rounded-3xl border border-charcoal/10 bg-white p-5 shadow-sm sm:p-7" aria-labelledby="tier-step-title">
@@ -514,7 +590,7 @@ async function continueToCheckout(): Promise<void> {
                 <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end"><div><p class="eyebrow text-gold">{{ t('Your occasion selection') }}</p><h2 id="occasion-summary-title" class="mt-2 font-display text-3xl">{{ selectedBundle.name }} <span class="italic text-gold">+ {{ selectedTier.name }}</span></h2><dl class="mt-5 grid max-w-2xl gap-2 text-sm"><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Gifts and extras subtotal') }}</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Gift bundle fee') }}</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Surprise tier fee') }}</dt><dd>{{ money(displayQuote.serviceFee) }}</dd></div><div v-if="displayQuote.artistFee" class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Artist participation fee') }}</dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Delivery') }}</dt><dd>{{ money(displayQuote.deliveryFee) }}</dd></div><div class="mt-2 flex items-end justify-between gap-4 border-t border-ivory/15 pt-4"><dt class="font-bold">{{ t('Total') }}</dt><dd class="font-display text-3xl text-gold">{{ money(displayQuote.total) }}</dd></div></dl><p class="mt-3 text-xs leading-5 text-ivory/50">{{ quoteCurrent ? t('Server-confirmed price, stock, availability, and membership checks.') : previewMode ? t('Static preview estimate; no real order or payment.') : t('Estimate while the authoritative server total is updated.') }}</p></div>
                     <div class="flex flex-col gap-3 lg:min-w-72"><button type="button" class="btn-outline border-ivory/30 px-5 text-ivory" @click="state.cartOpen = true">{{ t('Review bag') }}</button><button type="button" class="btn-gold px-5" :disabled="!canContinue" @click="continueToCheckout">{{ quoting ? t('Updating exact total…') : t('Continue to delivery & checkout') }}<ArrowRight class="ml-2 inline h-4 w-4" /></button><button v-if="selectedTier" type="button" class="text-xs text-ivory/50 underline underline-offset-4" @click="removeServiceTier">{{ t('Remove surprise tier') }}</button></div>
                 </div>
-                <p v-if="quoteError || selectionError" class="mt-5 flex items-start gap-2 rounded-xl bg-red-950/40 p-3 text-sm text-red-100" role="alert"><AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />{{ quoteError || selectionError }}</p>
+                <p v-if="quoteError || selectionError" class="mt-5 flex items-start gap-2 rounded-xl bg-red-950/40 p-3 text-sm text-red-100" role="alert"><AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />{{ quoteError ? serverMessage(quoteError) : selectionError }}</p>
             </section>
         </template>
 

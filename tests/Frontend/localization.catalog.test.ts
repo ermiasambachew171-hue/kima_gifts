@@ -94,6 +94,15 @@ describe('storefront translation catalog coverage', () => {
         expect(serverMessage('Invalid Flower Count option for Red Rose Gift Box.')).toBe(t(
             'Invalid {attribute} option for {product}.', { attribute: attribute.name, product: product.name },
         ));
+        expect(serverMessage('Choose valid options for Red Rose Gift Box.')).toBe(t(
+            'Choose valid options for {name}.', { name: product.name },
+        ));
+        expect(serverMessage('Each gift configuration is limited to 50 units of Red Rose Gift Box.')).toBe(t(
+            'Each gift configuration is limited to {count} units of {name}.', { count: 50, name: product.name },
+        ));
+        expect(serverMessage('The selected configuration for Red Rose Gift Box conflicts with another bag line. Review your bag.')).toBe(t(
+            'The selected configuration for {name} conflicts with another bag line. Review your bag.', { name: product.name },
+        ));
 
         const unknownProduct = 'Only 2 units are available across the bundle and all extra configurations of Customer Entered Gift.';
         expect(serverMessage(unknownProduct)).toBe(unknownProduct);
