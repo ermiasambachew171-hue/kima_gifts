@@ -38,6 +38,23 @@ export const amharicDateLocale: Locale = {
     },
 };
 
+export const storeTimeZone = 'Africa/Addis_Ababa';
+
+/** Format an instant using the store's calendar, not the visitor's UTC offset. */
+export function storeDateInput(date: Date): string {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: storeTimeZone,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+}
+
+/** Ethiopia has no daylight-saving transitions, so the next store day is 24 hours later. */
+export function tomorrowStoreDateInput(now = new Date()): string {
+    return storeDateInput(new Date(now.getTime() + 86400000));
+}
+
 /** Use local calendar fields so a selected date never shifts across timezones. */
 export function canonicalDateInput(date: Date): string {
     const year = String(date.getFullYear()).padStart(4, '0');

@@ -23,7 +23,7 @@ class StatsOverview extends BaseWidget
         $averageEtb = (clone $paid)->where('currency', 'ETB')->avg('total_amount');
         $averageUsd = (clone $paid)->where('currency', 'USD')->avg('total_amount');
         $completed = Order::query()->where('status', OrderStatus::Completed->value)->count();
-        $activeVip = (clone $paid)->whereHas('package', fn ($query) => $query->whereIn('tier_level', ['vip', 'vvip']))
+        $activeVip = (clone $paid)->whereHas('servicePackage', fn ($query) => $query->whereIn('tier_level', ['vip', 'vvip']))
             ->whereNotIn('status', [OrderStatus::Completed->value, OrderStatus::Cancelled->value])->count();
         $pendingArtists = Order::query()->where('artist_booking_status', 'pending')
             ->where('status', '!=', OrderStatus::Cancelled->value)->count();

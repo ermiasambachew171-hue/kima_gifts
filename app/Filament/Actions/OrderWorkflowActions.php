@@ -116,7 +116,7 @@ class OrderWorkflowActions
                             'customer_name' => $record->buyer_name,
                             'customer_location' => $record->buyer_country,
                             'recipient_city' => $record->delivery_city,
-                            'surprise_tier' => $record->package?->tier_level ?? 'standard',
+                            'surprise_tier' => $record->servicePackage?->tier_level ?? 'standard',
                             'artist_id' => $record->artist_id,
                             'quote' => $data['showcase_quote'],
                             'rating' => 5,

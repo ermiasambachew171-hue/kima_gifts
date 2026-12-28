@@ -30,8 +30,8 @@ class Order extends Model
             'status' => OrderStatus::class,
             'subtotal' => 'decimal:2',
             'package_fee' => 'decimal:2',
+            'service_fee' => 'decimal:2',
             'artist_fee' => 'decimal:2',
-            'addons_fee' => 'decimal:2',
             'delivery_fee' => 'decimal:2',
             'total_amount' => 'decimal:2',
             'cost_gift_procurement' => 'decimal:2',
@@ -51,9 +51,19 @@ class Order extends Model
         return $this->belongsTo(User::class, 'assigned_staff_id');
     }
 
+    public function occasion(): BelongsTo
+    {
+        return $this->belongsTo(Occasion::class);
+    }
+
     public function package(): BelongsTo
     {
         return $this->belongsTo(SurprisePackage::class, 'surprise_package_id');
+    }
+
+    public function servicePackage(): BelongsTo
+    {
+        return $this->belongsTo(SurprisePackage::class, 'service_package_id');
     }
 
     public function artist(): BelongsTo
@@ -64,11 +74,6 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
-    }
-
-    public function addons(): HasMany
-    {
-        return $this->hasMany(OrderAddon::class);
     }
 
     public function histories(): HasMany

@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\MediaUploader;
+use App\Support\Media;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
@@ -77,6 +78,23 @@ class MediaUploaderTest extends TestCase
         } finally {
             @unlink($path);
         }
+    }
+
+    public function test_occasion_video_upload_uses_public_storage_and_the_storefront_url(): void
+    {
+        $fixture = public_path('media/kima-hero.mp4');
+        $this->assertFileExists($fixture);
+
+        $stored = app(MediaUploader::class)->store(
+            new UploadedFile($fixture, 'occasion-hero.mp4', 'video/mp4', null, true),
+            'occasions',
+        );
+
+        $this->assertStringStartsWith('occasions/', $stored);
+        $this->assertStringEndsWith('.mp4', $stored);
+        Storage::disk('public')->assertExists($stored);
+        $this->assertSame(Storage::disk('public')->url($stored), Media::url($stored));
+        $this->assertSame(asset('media/kima-hero.mp4'), Media::url('/media/kima-hero.mp4'));
     }
 
     public function test_showcase_copy_leaves_the_original_proof_private(): void

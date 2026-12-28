@@ -32,12 +32,6 @@ return new class extends Migration
             $table->primary(['occasion_id', 'surprise_package_id']);
         });
 
-        Schema::create('occasion_package_addon', function (Blueprint $table) {
-            $table->foreignId('occasion_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('package_addon_id')->constrained()->cascadeOnDelete();
-            $table->primary(['occasion_id', 'package_addon_id']);
-        });
-
         Schema::create('occasion_artist', function (Blueprint $table) {
             $table->foreignId('occasion_id')->constrained()->cascadeOnDelete();
             $table->foreignId('artist_id')->constrained()->cascadeOnDelete();
@@ -48,7 +42,6 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('occasion_artist');
-        Schema::dropIfExists('occasion_package_addon');
         Schema::dropIfExists('occasion_surprise_package');
         Schema::dropIfExists('occasion_product');
         Schema::dropIfExists('occasions');

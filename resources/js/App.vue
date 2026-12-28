@@ -7,7 +7,7 @@ const route = computed(() => {
     if (path.startsWith('/products/') || path.startsWith('/gifts/')) return 'ProductDetail';
     if (path.startsWith('/occasions/')) return 'OccasionDetail';
     const routes: Record<string, string> = {
-        '/products': 'Catalog', '/gifts': 'Catalog', '/surprise-packages': 'SurprisePackages', '/artists': 'Artists',
+        '/products': 'Catalog', '/gifts': 'Catalog', '/artists': 'Artists',
         '/moments': 'Moments', '/captured-moments': 'Moments', '/checkout': 'Checkout',
         '/track-order': 'TrackOrder', '/track': 'TrackOrder',
         '/dashboard': 'Dashboard', '/about': 'About', '/contact': 'Contact',

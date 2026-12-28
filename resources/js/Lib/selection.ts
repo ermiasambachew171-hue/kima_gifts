@@ -1,41 +1,5 @@
-import type { Addon, Artist, CartConfig, SurprisePackage } from '@/Types';
-
-interface PackageCatalog {
-    packages: SurprisePackage[];
-    addons: Addon[];
-    artists: Artist[];
-}
-
-/**
- * Switch package context without touching gifts, delivery details, or checkout
- * drafts. Compatible services survive; services outside the destination
- * catalog or package tier are removed. The server still validates every quote.
- */
-export function applyPackageSelection(
-    config: CartConfig,
-    slug: string | null,
-    occasionSlug: string | null,
-    catalog: PackageCatalog,
-): boolean {
-    const selected = catalog.packages.find((item) => item.slug === slug);
-    if (slug && !selected) return false;
-
-    config.packageSlug = slug;
-    config.occasionSlug = slug ? occasionSlug : null;
-    config.addonIds = config.addonIds.filter((id) => catalog.addons.some((addon) => (
-        addon.id === id && selected && addon.applicableTiers.includes(selected.tier)
-    )));
-
-    const artist = catalog.artists.find((item) => item.id === config.artistId);
-    if (!selected?.requiresArtist || !artist) {
-        config.artistId = null;
-        config.artistService = null;
-    } else if (!artist.services.includes(config.artistService ?? '')) {
-        config.artistService = artist.services[0] ?? null;
-    }
-
-    return true;
-}
+import type { Artist, CartConfig, CartItem, Occasion, SurprisePackage } from '@/Types';
+import { normalizeOptionSelection } from '@/Lib/options';
 
 type Translator = (source: string, replacements?: Record<string, string | number>) => string;
 const english: Translator = (source, replacements = {}) => {
@@ -44,31 +8,69 @@ const english: Translator = (source, replacements = {}) => {
     return message;
 };
 
+/** Artist behavior comes only from the independent service tier. */
+export function tierRequiresArtist(tier: SurprisePackage | undefined): boolean {
+    return tier?.type === 'service_tier' && (tier.tier === 'vip' || tier.tier === 'vvip');
+}
+
 /**
- * Fast client-side guidance only. OrderPricing remains authoritative for
- * catalog availability, prices, stock, artist availability, and final totals.
- * The optional translator changes display text only, never configuration data.
+ * Fast client guidance only. OrderPricing remains authoritative for catalog
+ * availability, exact bundle contents, prices, stock, and final totals.
  */
 export function selectionConfigurationError(
     config: CartConfig,
-    selectedPackage: SurprisePackage | undefined,
+    selectedBundle: SurprisePackage | undefined,
     selectedArtist: Artist | undefined,
-    selectedAddons: Addon[],
     translate: Translator = english,
+    selectedTier?: SurprisePackage,
+    selectedOccasion?: Occasion,
 ): string | null {
-    if (config.packageSlug && !selectedPackage) return translate('The selected package is no longer available. Choose another package.');
+    if (config.checkoutMode !== 'occasion_bundle') return translate('Choose an occasion gift bundle and service tier before checkout.');
+    if (!config.occasionSlug) return translate('Choose an active occasion to continue.');
+    if (!config.packageSlug) return translate('Choose a preconfigured gift bundle to continue.');
+    if (!config.servicePackageSlug) return translate('Choose a Standard, VIP, or VVIP service tier to continue.');
+    if (!selectedOccasion) return translate('The selected occasion is no longer available. Choose another occasion.');
+    if (selectedOccasion.slug !== config.occasionSlug) return translate('The saved occasion does not match this selection. Review your bundle again.');
+    if (!selectedBundle) return translate('The selected gift bundle is no longer available. Choose another bundle.');
+    if (!selectedTier) return translate('The selected service tier is no longer available. Choose another tier.');
+    if (selectedBundle.type !== 'gift_bundle') return translate('Choose a preconfigured gift bundle for this occasion.');
+    if (selectedTier.type !== 'service_tier' || !selectedTier.tier) return translate('Choose a valid Standard, VIP, or VVIP service tier.');
+    if (selectedBundle.id === selectedTier.id) return translate('The gift bundle and service tier must be different records.');
+    if (!selectedOccasion.packageIds?.includes(selectedBundle.id)) return translate('This gift bundle is not assigned to the selected occasion.');
+    if (!(selectedBundle.includedItems?.length)) return translate('This gift bundle has no configured gifts. Choose another bundle.');
+
+    const artistRequired = tierRequiresArtist(selectedTier);
+    if (!artistRequired && (config.artistId || config.artistService)) return translate('Standard is delivery-person-only. Remove the artist and artist service.');
+    if (artistRequired && !config.artistId) return translate('VIP and VVIP require an artist assigned to this occasion.');
     if (config.artistId && !selectedArtist) return translate('The selected artist is no longer available. Choose another artist.');
-    if (config.addonIds.length !== selectedAddons.length) return translate('One or more selected add-ons are no longer available. Review your selection.');
-    if (selectedArtist && !selectedPackage) return translate('Artist services require a surprise package. Choose a package or remove the artist.');
-    if (selectedArtist && selectedPackage && !selectedPackage.requiresArtist) return translate('{package} does not include artist services. Choose an artist-assisted package or remove the artist.', { package: selectedPackage.name });
-    if (selectedAddons.length && !selectedPackage) return translate('Add-ons require a surprise package. Choose a package or remove the add-ons.');
-    if (selectedPackage?.requiresArtist && !selectedArtist) return translate('Choose an artist for the {package} or remove the package.', { package: selectedPackage.name });
+    if (artistRequired && selectedArtist && !selectedOccasion.artistIds?.includes(selectedArtist.id)) return translate('Choose an artist assigned to this occasion.');
+    if (selectedArtist && !artistRequired) return translate('Standard is delivery-person-only. Remove the artist and artist service.');
     if (selectedArtist && !selectedArtist.available) return translate('{artist} is not accepting bookings. Choose another artist.', { artist: selectedArtist.name });
     if (selectedArtist && !config.artistService) return translate('Choose a service offered by {artist}.', { artist: selectedArtist.name });
     if (selectedArtist && config.artistService && !selectedArtist.services.includes(config.artistService)) return translate('Choose a service offered by the selected artist.');
     if (selectedArtist && !config.deliveryDate) return translate('Choose a delivery date for the selected artist.');
     if (selectedArtist && config.deliveryDate && selectedArtist.unavailableDates?.includes(config.deliveryDate)) return translate('{artist} is unavailable on the selected date. Choose another date.', { artist: selectedArtist.name });
-    if (selectedPackage && selectedAddons.some((addon) => !addon.applicableTiers.includes(selectedPackage.tier))) return translate('One or more add-ons do not apply to this package. Review your selection.');
 
+    return null;
+}
+
+/** Validate customer-controlled extra lines against the selected occasion. */
+export function occasionExtrasError(
+    items: CartItem[],
+    selectedBundle: SurprisePackage | undefined,
+    selectedOccasion: Occasion | undefined,
+    translate: Translator = english,
+): string | null {
+    if (!selectedBundle || !selectedOccasion) return null;
+    const included = new Set((selectedBundle.includedItems ?? []).map((item) => item.productId));
+    const eligible = new Set(selectedOccasion.productIds ?? []);
+    for (const item of items) {
+        if (item.packageSlug) continue;
+        if (included.has(item.product.id)) return translate('{name} is locked in this bundle and cannot also be an extra.', { name: item.product.name });
+        if (!eligible.has(item.product.id)) return translate('{name} is not eligible as an extra for this occasion.', { name: item.product.name });
+        if (!normalizeOptionSelection(item.product, item.selectedOptions, 'reject')) {
+            return translate('Choose valid options for {name}.', { name: item.product.name });
+        }
+    }
     return null;
 }

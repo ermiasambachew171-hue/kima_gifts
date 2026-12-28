@@ -1,18 +1,40 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/Lib/environment', () => ({
+    previewMode: false,
+    navigate: vi.fn(),
+    currentPath: () => window.location.pathname,
+    queryParams: () => new URLSearchParams(window.location.search),
+}));
+
 import { demoProducts } from '../../resources/js/Data/demo';
 import { cartSubtotal, formatMoney, selectedOptionsPrice } from '../../resources/js/Lib/pricing';
+import { setPageProps } from '../../resources/js/Lib/page';
 import { useShop } from '../../resources/js/Stores/useShop';
 
 const rose = demoProducts.find((product) => product.slug === 'red-rose-gift-box')!;
+const flowerOption = (product: typeof rose, index: number) => Object.fromEntries(
+    product.attributes.map((attribute, attributeIndex) => [
+        attribute.id,
+        attribute.options[attributeIndex === 0 ? index : 0]!.id,
+    ]),
+);
 
 beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true })));
+    setPageProps({ storefrontCatalog: { products: demoProducts, packages: [], artists: [], occasions: [] } });
     localStorage.clear();
     sessionStorage.clear();
     const shop = useShop();
     shop.clearCart();
     shop.state.cartOpen = false;
     shop.state.currency = 'ETB';
+});
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    setPageProps({});
 });
 
 describe('storefront pricing', () => {
@@ -37,8 +59,7 @@ describe('storefront pricing', () => {
 describe('persistent gift bag', () => {
     it('adds, updates, and removes configured items', () => {
         const shop = useShop();
-        const option = rose.attributes[0]!.options[0]!;
-        shop.addItem(rose, 1, { [rose.attributes[0]!.id]: option.id });
+        shop.addItem(rose, 1, flowerOption(rose, 0));
         expect(shop.itemCount.value).toBe(1);
         expect(shop.state.cartOpen).toBe(true);
         const key = shop.state.items[0]!.key;
@@ -51,20 +72,19 @@ describe('persistent gift bag', () => {
     it('never adds or increments beyond current stock', () => {
         const shop = useShop();
         const limited = { ...rose, stock: 2 };
-        expect(shop.addItem(limited, 3)).toBe(2);
-        expect(shop.addItem(limited, 1)).toBe(0);
+        expect(shop.addItem(limited, 3, flowerOption(rose, 0))).toBe(2);
+        expect(shop.addItem(limited, 1, flowerOption(rose, 0))).toBe(0);
         expect(shop.state.items[0]!.quantity).toBe(2);
         shop.updateQuantity(shop.state.items[0]!.key, 10);
         expect(shop.state.items[0]!.quantity).toBe(2);
-        expect(shop.addItem({ ...rose, stock: 0 })).toBe(0);
+        expect(shop.addItem({ ...rose, stock: 0 }, 1, flowerOption(rose, 0))).toBe(0);
     });
 
     it('shares the stock limit across different option configurations', () => {
         const shop = useShop();
         const limited = { ...rose, stock: 3 };
-        const attribute = rose.attributes[0]!;
-        const first = { [attribute.id]: attribute.options[0]!.id };
-        const second = { [attribute.id]: attribute.options[1]!.id };
+        const first = flowerOption(rose, 0);
+        const second = flowerOption(rose, 1);
 
         expect(shop.addItem(limited, 2, first)).toBe(2);
         expect(shop.addItem(limited, 2, second)).toBe(1);
@@ -82,7 +102,7 @@ describe('persistent gift bag', () => {
         const shop = useShop();
         shop.toggleCurrency();
         expect(shop.state.currency).toBe('USD');
-        shop.addItem(rose);
-        expect(shop.subtotal.value).toBe(29.99);
+        shop.addItem(rose, 1, flowerOption(rose, 0));
+        expect(shop.subtotal.value).toBe(rose.priceUsd + rose.attributes[0]!.options[0]!.extraPriceUsd + rose.attributes[1]!.options[0]!.extraPriceUsd);
     });
 });

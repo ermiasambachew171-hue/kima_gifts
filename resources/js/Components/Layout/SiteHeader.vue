@@ -27,7 +27,7 @@ onBeforeUnmount(() => {
 
 const links = computed(() => [
     { label: t('Shop Gifts'), href: '/products' },
-    { label: t('Surprise Packages'), href: '/surprise-packages' },
+    { label: t('Occasion Bundles'), href: '/#occasions' },
     { label: t('Our Artists'), href: '/artists' },
     { label: t('Captured Moments'), href: '/moments' },
 ]);

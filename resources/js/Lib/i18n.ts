@@ -4,6 +4,7 @@ import { flowTranslations } from '@/Data/flowTranslations';
 import { dynamicTranslations } from '@/Data/dynamicTranslations';
 import { validationTranslations } from '@/Data/validationTranslations';
 import { orderTranslations } from '@/Data/orderTranslations';
+import { occasionTranslations } from '@/Data/occasionTranslations';
 
 const amharic: Record<string, string> = {
     ...storefrontTranslations,
@@ -11,13 +12,13 @@ const amharic: Record<string, string> = {
     ...dynamicTranslations,
     ...validationTranslations,
     ...orderTranslations,
+    ...occasionTranslations,
     'Skip to content': 'ወደ ይዘቱ ቀጥታ ይሄዱ',
     'Thoughtful gifts & unforgettable surprises, delivered across Ethiopia': 'በኢትዮጵያ ሁሉ የሚደርሱ፣ በጥንቃቄ የተመረጠ ስጦታዎች እና የማይረሱ ድንገተኛ ደስታዎች',
     'Track your order': 'ትዕዛዝዎን ይከታተሉ',
     'Kima Gifts home': 'የኪማ ስጦታዎች መነሻ',
     'Gifts & Surprises': 'ስጦታዎች እና ድንገተኛ ደስታዎች',
     'Shop Gifts': 'ስጦታ ይግዙ',
-    'Surprise Packages': 'የድንገተኛ ደስታ ጥቅሎች',
     'Our Artists': 'አርቲስቶቻችን',
     'Captured Moments': 'የተቀረፁ ቅጽበቶች',
     'Main navigation': 'ዋና አሰሳ',
@@ -32,7 +33,6 @@ const amharic: Record<string, string> = {
     'Open menu': 'መኑን ክፈት',
     'Close menu': 'መኑን ዝጋ',
     'Gifts': 'ስጦታዎች',
-    'Packages': 'ጥቅሎች',
     'Track order': 'ትዕዛዝ ይከታተሉ',
     'Switch to Amharic': 'ወደ አማርኛ ቀይር',
     'Switch to English': 'ወደ እንግሊዝኛ ቀይር',
@@ -101,12 +101,13 @@ const amharic: Record<string, string> = {
     'Selection total': 'የምርጫ ድምር',
     'Subtotal': 'ንዑስ ድምር',
     'Delivery': 'አደራረስ',
-    'Package': 'ጥቅል',
     'Artist': 'አርቲስት',
-    'Add-ons': 'ተጨማሪዎች',
     'Service': 'አገልግሎት',
     'Date': 'ቀን',
     'Occasion': 'የዝግጅት ዓይነት',
+    'Occasion Bundles': 'የዝግጅት ጥቅሎች',
+    'Occasion Gift Order': 'የዝግጅት ስጦታ ትዕዛዝ',
+    'categories': 'ምድቦች',
     'Email address': 'የኢሜል አድራሻ',
     'Phone / WhatsApp': 'ስልክ / ዋትስአፕ',
     'Country': 'ሀገር',

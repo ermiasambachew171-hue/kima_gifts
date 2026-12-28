@@ -7,7 +7,7 @@ import ProductCard from '@/Components/ProductCard.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
 import AppSelect from '@/Components/UI/AppSelect.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
-import { categories, occasionLabel, productSearchText, products } from '@/Lib/data';
+import { allCategories as categories, allProducts as products, occasionLabel, productSearchText } from '@/Lib/data';
 import { t } from '@/Lib/i18n';
 import { productPrice } from '@/Lib/pricing';
 import { useShop } from '@/Stores/useShop';

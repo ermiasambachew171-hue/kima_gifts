@@ -17,7 +17,6 @@ Route::get('/products', [StorefrontController::class, 'catalog'])->name('product
 Route::get('/products/{slug}', [StorefrontController::class, 'product'])->name('products.show');
 Route::get('/gifts', [StorefrontController::class, 'catalog'])->name('gifts.index');
 Route::get('/gifts/{slug}', [StorefrontController::class, 'product'])->name('gifts.show');
-Route::get('/surprise-packages', [StorefrontController::class, 'packages'])->name('packages.index');
 Route::get('/occasions/{slug}', [StorefrontController::class, 'occasion'])->name('occasions.show');
 Route::get('/artists', [StorefrontController::class, 'artists'])->name('artists.index');
 Route::get('/artists/{slug}', [StorefrontController::class, 'artist'])->name('artists.show');

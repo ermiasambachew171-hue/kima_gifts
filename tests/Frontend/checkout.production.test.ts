@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App as VueApp } from 'vue';
+import { router } from '@inertiajs/vue3';
 
 vi.mock('@/Lib/environment', () => ({
     previewMode: false,
@@ -8,19 +9,14 @@ vi.mock('@/Lib/environment', () => ({
     currentPath: () => window.location.pathname,
     queryParams: () => new URLSearchParams(window.location.search),
 }));
-vi.mock('gsap', () => ({
-    default: {
-        registerPlugin: vi.fn(),
-        context: (callback: () => void) => { callback(); return { revert: vi.fn() }; },
-        utils: { toArray: () => [] }, from: vi.fn(),
-    },
-}));
+vi.mock('gsap', () => ({ default: { registerPlugin: vi.fn(), context: (callback: () => void) => { callback(); return { revert: vi.fn() }; }, utils: { toArray: () => [] }, from: vi.fn() } }));
 vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
 
 import Checkout from '../../resources/js/Pages/Checkout.vue';
-import { demoAddons, demoArtists, demoCategories, demoOccasions, demoPackages, demoProducts } from '../../resources/js/Data/demo';
+import { demoProducts } from '../../resources/js/Data/demo';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
+import { catalogPackages, catalogProducts, completeConfig, installCatalog, requiredOptions } from './helpers';
 
 interface DeferredQuote {
     body: Record<string, unknown>;
@@ -28,6 +24,7 @@ interface DeferredQuote {
 }
 
 const fetchMock = vi.fn();
+const postMock = vi.fn();
 const deferredQuotes: DeferredQuote[] = [];
 let app: VueApp | undefined;
 let host: HTMLDivElement;
@@ -36,18 +33,68 @@ function jsonResponse(body: unknown, ok = true): Response {
     return { ok, json: async () => body } as Response;
 }
 
-function quoteResponse(currency: 'ETB' | 'USD', total: number, itemTotal: number): Response {
-    return jsonResponse({
-        currency, subtotal: itemTotal, package_fee: 0, artist_fee: 0, addons_fee: 0,
-        delivery_fee: currency === 'ETB' ? 100 : 2, total,
-        items: [{ product_id: 4, quantity: 1, total: itemTotal }],
-    });
-}
-
 async function flush(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
+    await Promise.resolve();
     await nextTick();
+}
+
+function futureDate(days = 20): string {
+    return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+}
+
+function validDraft(deliveryDate = futureDate()) {
+    return {
+        buyerName: 'Valid Buyer', buyerEmail: 'valid@example.com', buyerPhone: '+251911000000',
+        buyerCountry: 'Ethiopia', buyerCity: 'Addis Ababa',
+        recipientName: 'Valid Recipient', recipientPhone: '+251922000000',
+        recipientEmail: 'recipient@example.com', alternatePhone: '+251933000000',
+        deliveryCity: 'Addis Ababa', subCity: 'Bole', address: '24 Valid Avenue', landmark: 'Valid Landmark',
+        deliveryDate, deliveryTimeWindow: '10:00 - 12:00',
+        giftMessage: 'A complete gift message.', deliveryInstructions: 'Call on arrival.', isAnonymous: true,
+        agree: true,
+    };
+}
+
+function selectStandard(withExtra = false) {
+    const shop = useShop();
+    const deliveryDate = futureDate();
+    shop.state.config = completeConfig({ deliveryDate });
+    const bundle = catalogPackages.find((item) => item.slug === 'gena-gold-bundle')!;
+    expect(shop.syncPackageItems(bundle, catalogProducts)).toBe(true);
+    if (withExtra) shop.addItem(catalogProducts.find((item) => item.id === 106)!, 2, {}, { openCart: false });
+    shop.state.cartOpen = false;
+    return { shop, deliveryDate, bundle };
+}
+
+function quoteResponse(currency: 'ETB' | 'USD' = 'ETB', overrides: Record<string, unknown> = {}): Response {
+    const shop = useShop();
+    const items = shop.state.items.map((item) => ({
+        product_id: item.product.id,
+        quantity: item.quantity,
+        selected_options: item.selectedOptions,
+        total: shop.unitPrice(item) * item.quantity,
+        locked: !!item.locked,
+        package_item_id: item.packageItemId ?? null,
+    }));
+    const subtotal = items.reduce((sum, item) => sum + Number(item.total), 0);
+    const packageFee = currency === 'ETB' ? 1000 : 18;
+    const serviceFee = currency === 'ETB' ? 500 : 9;
+    const artist = shop.state.config.artistId ? { id: shop.state.config.artistId, name: 'Teddy Afa', unit_price: currency === 'ETB' ? 3500 : 63 } : null;
+    const artistFee = artist ? (currency === 'ETB' ? 3500 : 63) : 0;
+    const deliveryFee = currency === 'ETB' ? 100 : 2;
+    return jsonResponse({
+        currency,
+        occasion: { id: 101, slug: 'gena', name: 'Gena / Christmas' },
+        package: { id: 202, name: 'Gena / Christmas Gold Bundle', unit_price: packageFee },
+        service_package: { id: shop.state.config.servicePackageSlug === 'standard-surprise' ? 1 : 2, name: 'Standard Surprise', unit_price: serviceFee },
+        artist,
+        subtotal, package_fee: packageFee, service_fee: serviceFee, artist_fee: artistFee,
+        delivery_fee: deliveryFee, total: subtotal + packageFee + serviceFee + artistFee + deliveryFee,
+        items,
+        ...overrides,
+    });
 }
 
 beforeEach(() => {
@@ -57,16 +104,12 @@ beforeEach(() => {
     document.body.innerHTML = '';
     host = document.createElement('div');
     document.body.appendChild(host);
-    Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true })) });
-    setPageProps({
-        currency: 'ETB', categories: demoCategories, products: demoProducts,
-        packages: demoPackages, addons: demoAddons, artists: demoArtists, occasions: demoOccasions,
-    });
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
+    Object.defineProperty(window, 'scrollTo', { configurable: true, value: vi.fn() });
+    installCatalog();
     const shop = useShop();
     shop.clearCart();
     shop.state.currency = 'ETB';
-    shop.addItem(demoProducts[3]!, 1, {});
-    shop.state.cartOpen = false;
     deferredQuotes.length = 0;
     fetchMock.mockReset();
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -80,6 +123,8 @@ beforeEach(() => {
         return Promise.reject(new Error(`Unexpected request: ${url}`));
     });
     vi.stubGlobal('fetch', fetchMock);
+    postMock.mockReset();
+    vi.spyOn(router, 'post').mockImplementation(postMock);
 });
 
 afterEach(() => {
@@ -87,7 +132,9 @@ afterEach(() => {
     app = undefined;
     host.remove();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.useRealTimers();
+    setPageProps({});
 });
 
 async function mountCheckout(): Promise<void> {
@@ -98,273 +145,187 @@ async function mountCheckout(): Promise<void> {
     await flush();
 }
 
-describe('production checkout server quotes', () => {
-    it('refreshes persisted line-item display data from the server catalog', async () => {
-        const current = { ...demoProducts[3]!, name: 'Current Server Chocolate', image: '/images/current-server.png' };
-        setPageProps({
-            currency: 'ETB', categories: demoCategories, products: demoProducts.map((product) => product.id === current.id ? current : product),
-            packages: demoPackages, addons: demoAddons, artists: demoArtists,
-        });
-        const shop = useShop();
-        shop.state.items[0]!.product = { ...demoProducts[3]!, name: 'Stale Local Name', image: '/images/stale.png' };
+async function resolveQuote(response = quoteResponse()): Promise<void> {
+    expect(deferredQuotes.length).toBeGreaterThan(0);
+    deferredQuotes.at(-1)!.resolve(response);
+    await flush();
+}
 
-        await mountCheckout();
+async function reviewValidOrder(): Promise<void> {
+    const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
+    continueButton.click();
+    await nextTick();
+    const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
+    reviewButton.click();
+    await nextTick();
+    expect(host.textContent).toContain('One last look');
+}
 
-        expect(shop.state.items[0]!.product).toEqual(current);
-        expect(host.textContent).toContain('Current Server Chocolate');
-        expect(host.textContent).not.toContain('Stale Local Name');
-        expect(host.querySelector('img[src="/images/current-server.png"]')).not.toBeNull();
-    });
-
-    it('keeps server totals distinct for two configurations of one product', async () => {
-        const shop = useShop();
-        const product = demoProducts[0]!;
-        const attribute = product.attributes[0]!;
-        shop.clearCart();
-        shop.addItem(product, 2, { [attribute.id]: attribute.options[0]!.id });
-        shop.addItem(product, 3, { [attribute.id]: attribute.options[1]!.id });
-        shop.state.cartOpen = false;
-
-        await mountCheckout();
-
-        expect(deferredQuotes[0]!.body.items).toHaveLength(2);
-        deferredQuotes[0]!.resolve(jsonResponse({
-            currency: 'ETB', subtotal: 5700, package_fee: 0, artist_fee: 0, addons_fee: 0,
-            delivery_fee: 100, total: 5800,
-            items: [
-                { product_id: product.id, total: 2400 },
-                { product_id: product.id, total: 3300 },
-            ],
-        }));
-        await flush();
-
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 2,400');
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 3,300');
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 5,800');
-    });
-
-    it('uses itemized server totals instead of client estimates', async () => {
+describe('production occasion checkout server quotes', () => {
+    it('sends only customer extras while the server owns the occasion, bundle, tier, and presets', async () => {
+        selectStandard(true);
         await mountCheckout();
 
         expect(deferredQuotes).toHaveLength(1);
-        expect(deferredQuotes[0]!.body).toMatchObject({
-            currency: 'ETB', items: [{ product_id: 4, quantity: 1, options: {} }],
-            package_slug: null, delivery: { date: null },
+        const body = deferredQuotes[0]!.body;
+        expect(body).toMatchObject({
+            currency: 'ETB', checkout_mode: 'occasion_bundle',
+            occasion_slug: 'gena', package_slug: 'gena-gold-bundle', service_package_slug: 'standard-surprise',
+            items: [{ product_id: 106, quantity: 2, options: {} }],
         });
-        expect(host.textContent).toContain('Updating exact server total…');
-
-        deferredQuotes[0]!.resolve(quoteResponse('ETB', 1_200, 1_100));
-        await flush();
-
+        expect(body.items).toHaveLength(1);
+        expect(body).not.toHaveProperty('addon_ids');
+        expect(body).not.toHaveProperty('addons');
+        expect(body).not.toHaveProperty('included_items');
+        await resolveQuote();
         expect(host.textContent).toContain('Server-verified total');
-        expect(host.textContent).toContain('ETB 1,200');
-        expect(host.textContent).toContain('ETB 1,100');
-        expect(host.textContent).not.toContain('ETB 1,000');
-        expect(host.textContent).not.toContain('Updating exact server total…');
+        expect(host.textContent).toContain('Gena / Christmas Gold Bundle');
+        expect(host.textContent).toContain('Standard Surprise');
+        expect(host.textContent).toContain('Locked bundle gift');
     });
 
-    it('restores a populated selection and tab draft without restoring consent', async () => {
-        const shop = useShop();
-        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-        const previouslyConfiguredDate = new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10);
-        shop.state.config = {
-            packageSlug: 'vip-surprise', occasionSlug: 'wedding', addonIds: [1, 3], artistId: 1,
-            artistService: 'Live Song Performance', deliveryDate: previouslyConfiguredDate,
-        };
-        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
-            buyerName: 'Restored Buyer', buyerEmail: 'restored@example.com', buyerPhone: '+251911000000',
-            recipientName: 'Restored Recipient', recipientPhone: '+251922000000', alternatePhone: '+251933000000',
-            recipientEmail: 'recipient@example.com', address: '24 Restored Avenue', subCity: 'Bole', landmark: 'Restored Landmark',
-            deliveryDate, deliveryTimeWindow: '14:00 - 16:00', occasion: 'Anniversary', isAnonymous: true,
-            giftMessage: 'A restored message with every detail.', deliveryInstructions: 'Call the recipient on arrival.', agree: true,
-        }));
-
+    it('keeps authoritative totals distinct for two configurations of one product', async () => {
+        const { shop } = selectStandard();
+        const cake = demoProducts.find((item) => item.id === 3)!;
+        const [flavor, size] = cake.attributes;
+        shop.addItem(cake, 2, { [flavor!.id]: flavor!.options[0]!.id, [size!.id]: size!.options[0]!.id }, { openCart: false });
+        shop.addItem(cake, 3, { [flavor!.id]: flavor!.options[1]!.id, [size!.id]: size!.options[1]!.id }, { openCart: false });
         await mountCheckout();
 
-        expect(shop.state.config.deliveryDate).toBe(deliveryDate);
+        const response = quoteResponse('ETB', {
+            subtotal: 5700, package_fee: 1000, service_fee: 500, delivery_fee: 100, total: 7300,
+            items: [
+                ...quoteResponseItemsPrefix(),
+                { product_id: 3, quantity: 2, selected_options: shop.state.items.at(-2)!.selectedOptions, total: 2400, locked: false, package_item_id: null },
+                { product_id: 3, quantity: 3, selected_options: shop.state.items.at(-1)!.selectedOptions, total: 3300, locked: false, package_item_id: null },
+            ],
+        });
+        await resolveQuote(response);
+        const aside = host.querySelector('aside')!.textContent!;
+        expect(aside).toContain('ETB 2,400');
+        expect(aside).toContain('ETB 3,300');
+        expect(aside).toContain('ETB 7,300');
+    });
+
+    it('refreshes stale display data from the canonical server catalog', async () => {
+        const { shop } = selectStandard(true);
+        const extra = shop.state.items.find((item) => !item.packageSlug)!;
+        extra.product = { ...extra.product, name: 'Stale Local Name', image: '/images/stale.png' };
+        await mountCheckout();
+        expect(extra.product.name).toBe('Assorted Holiday Sweets');
+        expect(host.textContent).toContain('Assorted Holiday Sweets');
+        expect(host.textContent).not.toContain('Stale Local Name');
+    });
+
+    it('restores complete delivery drafts without restoring consent or legacy fields', async () => {
+        const { deliveryDate } = selectStandard(true);
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+
         expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!)).not.toHaveProperty('agree');
         const summary = host.querySelector('aside')!.textContent!;
-        expect(summary).toContain('VIP Surprise');
-        expect(summary).toContain('Wedding collection');
-        expect(summary).toContain('Teddy Afa');
-        expect(summary).toContain('Live Song Performance');
-        expect(summary).toContain('Handwritten Greeting Card');
-        expect(summary).toContain('Celebration Decoration');
-        expect(summary).toContain('Restored Recipient');
-        expect(summary).toContain('24 Restored Avenue, Bole, Addis Ababa');
-        expect(summary).toContain('Near Restored Landmark');
-        expect(summary).toContain('Call the recipient on arrival.');
-        expect(summary).toContain('A restored message with every detail.');
-        expect(summary).toContain('Send anonymously');
-        expect(deferredQuotes[0]!.body).toMatchObject({
-            package_slug: 'vip-surprise', occasion_slug: 'wedding', addon_ids: [1, 3], artist_id: 1,
-            artist_service: 'Live Song Performance', delivery: { date: deliveryDate },
-        });
+        for (const text of ['Valid Recipient', '24 Valid Avenue, Bole, Addis Ababa', 'Near Valid Landmark', 'Call on arrival.', 'A complete gift message.', 'Send anonymously']) {
+            expect(summary).toContain(text);
+        }
+        expect(deferredQuotes[0]!.body).not.toHaveProperty('addon_ids');
+        await reviewValidOrder();
+        expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    });
 
-        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
-        continueButton.click();
-        await nextTick();
-        const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
-        reviewButton.click();
-        await nextTick();
-        expect(host.textContent).toContain('One last look');
+    it('submits the complete occasion payload only after the current server quote and explicit consent', async () => {
+        const { deliveryDate } = selectStandard(true);
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
         const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-        expect(consent.checked).toBe(false);
-
-        deferredQuotes[0]!.resolve(jsonResponse({
-            currency: 'ETB', subtotal: 900, package_fee: 2500, artist_fee: 3500,
-            addons_fee: 950, delivery_fee: 100, total: 7950,
-            items: [{ product_id: 4, total: 900 }],
-            addons: [{ id: 1, name: 'Handwritten Greeting Card', unit_price: 150 }, { id: 3, name: 'Celebration Decoration', unit_price: 800 }],
-        }));
-        await flush();
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 150');
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 800');
-        expect(host.querySelector('aside')!.textContent).toContain('ETB 7,950');
-        expect(host.querySelector('aside')!.textContent).toContain('Server-verified total');
-    });
-
-    it('writes personal drafts only to session storage and restores them after remounting', async () => {
-        await mountCheckout();
-        const input = host.querySelector<HTMLInputElement>('#buyer-name')!;
-        input.value = 'Tab Scoped Buyer';
-        input.dispatchEvent(new Event('input'));
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(false);
+        payment.click();
         await flush();
 
-        const stored = JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!) as Record<string, unknown>;
-        expect(stored.buyerName).toBe('Tab Scoped Buyer');
-        expect(stored).not.toHaveProperty('agree');
-        expect(localStorage.getItem(CHECKOUT_DRAFT_KEY)).toBeNull();
-
-        app!.unmount();
-        app = undefined;
-        host.innerHTML = '';
-        await mountCheckout();
-        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Tab Scoped Buyer');
-    });
-
-    it('removes selection lines and confirms Clear bag without erasing personal drafts', async () => {
-        const shop = useShop();
-        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-        shop.state.config = {
-            packageSlug: 'vip-surprise', occasionSlug: 'wedding', addonIds: [1, 3], artistId: 1,
-            artistService: 'Live Song Performance', deliveryDate,
-        };
-        await mountCheckout();
-        const aside = () => host.querySelector('aside')!;
-        const remove = async (label: string) => {
-            const button = [...aside().querySelectorAll<HTMLButtonElement>('button')]
-                .find((candidate) => candidate.getAttribute('aria-label') === label)!;
-            expect(button, label).toBeDefined();
-            button.click();
-            await nextTick();
-        };
-
-        await remove('Remove Chocolate Gift Box');
-        expect(shop.state.items).toHaveLength(0);
-        await remove('Remove Handwritten Greeting Card');
-        expect(shop.state.config.addonIds).toEqual([3]);
-        await remove('Remove package and dependent artist and add-ons');
-        expect(shop.state.config).toEqual({
-            packageSlug: null, occasionSlug: null, addonIds: [], artistId: null, artistService: null, deliveryDate,
+        expect(postMock).toHaveBeenCalledOnce();
+        const [url, payload] = postMock.mock.calls[0]!;
+        expect(url).toBe('/checkout');
+        expect(payload).toMatchObject({
+            buyer_mode: 'local', currency: 'ETB', checkout_mode: 'occasion_bundle',
+            occasion_slug: 'gena', package_slug: 'gena-gold-bundle', service_package_slug: 'standard-surprise',
+            buyer: { name: 'Valid Buyer', email: 'valid@example.com', phone: '+251 91 100 0000' },
+            recipient: { name: 'Valid Recipient', phone: '+251 92 200 0000', alternate_phone: '+251 93 300 0000' },
+            delivery: { address: '24 Valid Avenue', sub_city: 'Bole', landmark: 'Valid Landmark', date: deliveryDate, time_window: '10:00 - 12:00', instructions: 'Call on arrival.' },
+            gift_message: 'A complete gift message.', is_anonymous: true,
+            items: [{ product_id: 106, quantity: 2, options: {} }],
+            artist_id: null, artist_service: null,
         });
-        expect(shop.selectionCount.value).toBe(0);
-        expect(aside().textContent).toContain('Your bag is empty');
-
-        shop.addItem(demoProducts[3]!, 1, {});
-        shop.state.cartOpen = false;
-        shop.state.config.packageSlug = 'standard-surprise';
-        shop.state.config.addonIds = [1];
-        await flush();
-        const buyer = host.querySelector<HTMLInputElement>('#buyer-name')!;
-        buyer.value = 'Keep This Draft';
-        buyer.dispatchEvent(new Event('input'));
-        await flush();
-        expect(shop.selectionCount.value).toBe(3);
-
-        const clearButton = () => [...aside().querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.trim() === 'Clear bag')!;
-        clearButton().click();
-        await nextTick();
-        expect(aside().textContent).toContain('Entered contact and delivery details will be kept');
-        const cancel = [...aside().querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.trim() === 'Cancel')!;
-        cancel.click();
-        await nextTick();
-        expect(shop.selectionCount.value).toBe(3);
-
-        clearButton().click();
-        await nextTick();
-        const confirm = [...aside().querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.trim() === 'Yes, clear bag')!;
-        confirm.click();
-        await flush();
-
-        expect(shop.selectionCount.value).toBe(0);
-        expect(shop.state.config.deliveryDate).toBe(deliveryDate);
-        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Keep This Draft');
-        expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!).buyerName).toBe('Keep This Draft');
-        expect(aside().textContent).toContain('Your bag is empty');
+        expect(payload).not.toHaveProperty('addon_ids');
+        expect(payload).not.toHaveProperty('addons_fee');
     });
 
-    it('disables checkout when a required artist is removed', async () => {
-        const shop = useShop();
-        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
-        shop.state.config = {
-            packageSlug: 'vip-surprise', occasionSlug: null, addonIds: [1], artistId: 1,
+    it('blocks submission when a required VIP artist is removed', async () => {
+        const { shop, deliveryDate } = selectStandard(true);
+        shop.state.config = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1,
             artistService: 'Live Song Performance', deliveryDate,
-        };
-        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
-            buyerName: 'Valid Buyer', buyerEmail: 'valid@example.com', buyerPhone: '+251911000000',
-            recipientName: 'Valid Recipient', recipientPhone: '+251922000000',
-            address: '24 Valid Avenue', deliveryDate, deliveryTimeWindow: '10:00 - 12:00',
-        }));
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
         await mountCheckout();
-        const removeArtist = [...host.querySelector('aside')!.querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.getAttribute('aria-label') === 'Remove Teddy Afa')!;
-        removeArtist.click();
-        await nextTick();
-
+        const remove = [...host.querySelectorAll('aside button')].find((button) => button.textContent?.trim() === 'Remove artist')!;
+        remove.click();
+        await nextStepAfterRemoval();
         expect(shop.state.config.artistId).toBeNull();
-        expect(host.querySelector('aside')!.textContent).toContain('Choose an artist for the VIP Surprise');
-        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
-        continueButton.click();
-        await nextTick();
-        const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
-        reviewButton.click();
-        await nextTick();
-
-        expect(host.textContent).toContain('One last look');
-        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(host.textContent).toContain('VIP and VVIP require an artist');
+        await reviewValidOrder();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Continue to Payment'))!;
         expect(payment.disabled).toBe(true);
-        await vi.advanceTimersByTimeAsync(250);
-        await flush();
-        expect(deferredQuotes).toHaveLength(1);
-        expect(host.textContent).toContain('Review selection');
+        expect(postMock).not.toHaveBeenCalled();
     });
 
-    it('discards a late older-currency response after the buyer mode changes', async () => {
+    it('discards a late older-currency quote after the buyer mode changes', async () => {
+        selectStandard(true);
         await mountCheckout();
         const abroad = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Buying from abroad'))!;
         abroad.click();
         await nextTick();
         await vi.advanceTimersByTimeAsync(250);
         await flush();
-
         expect(deferredQuotes).toHaveLength(2);
         expect(deferredQuotes[0]!.body.currency).toBe('ETB');
         expect(deferredQuotes[1]!.body.currency).toBe('USD');
 
-        deferredQuotes[1]!.resolve(quoteResponse('USD', 12, 10));
+        deferredQuotes[1]!.resolve(quoteResponse('USD'));
         await flush();
         expect(host.textContent).toContain('Server-verified total');
-        expect(host.textContent).toContain('USD 12');
+        const currentSummary = host.querySelector('aside')!.textContent;
+        expect(currentSummary).toContain('USD');
+        deferredQuotes[0]!.resolve(quoteResponse('ETB'));
+        await flush();
+        expect(host.querySelector('aside')!.textContent).toBe(currentSummary);
+    });
 
-        deferredQuotes[0]!.resolve(quoteResponse('ETB', 1_000, 900));
-        await flush();
-        expect(host.textContent).toContain('USD 12');
-        expect(host.textContent).not.toContain('ETB 1,000');
-        expect(host.textContent).toContain('Server-verified total');
+    it('rejects a server response that normalized a different selection', async () => {
+        selectStandard(true);
+        await mountCheckout();
+        await resolveQuote(quoteResponse('ETB', { package: { id: 999, name: 'Wrong bundle', unit_price: 1 } }));
+        expect(host.textContent).toContain('The server returned a different occasion selection');
+        expect(host.textContent).not.toContain('Server-verified total');
     });
 });
+
+async function nextStepAfterRemoval(): Promise<void> {
+    await nextTick();
+    await flush();
+}
+
+function quoteResponseItemsPrefix() {
+    return useShop().state.items.filter((item) => item.packageSlug).map((item) => ({
+        product_id: item.product.id,
+        quantity: item.quantity,
+        selected_options: item.selectedOptions,
+        total: useShop().unitPrice(item) * item.quantity,
+        locked: true,
+        package_item_id: item.packageItemId ?? null,
+    }));
+}

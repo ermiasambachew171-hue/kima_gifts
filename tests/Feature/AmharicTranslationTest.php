@@ -7,7 +7,6 @@ use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Occasion;
 use App\Models\Order;
-use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
 use App\Models\TestimonialShowcase;
@@ -52,8 +51,8 @@ class AmharicTranslationTest extends TestCase
 
         $package = SurprisePackage::query()->where('slug', 'vip-surprise')->sole();
         $this->assertSame('VIP Surprise', $package->name);
-        $this->assertContains('Live song or message', $package->included_services);
-        $this->assertSame('ቀጥታ ዘፈን ወይም መልዕክት', $package->included_services_am['Live song or message']);
+        $this->assertContains('Celebrity greeting or performance', $package->occasion_services);
+        $this->assertSame('የታዋቂ ሰው ሰላምታ ወይም ትዕይንት', $package->occasion_services_am['Celebrity greeting or performance']);
 
         $artist = Artist::query()->where('slug', 'teddy-afa')->sole();
         $this->assertContains('Live Song Performance', $artist->available_services);
@@ -75,15 +74,15 @@ class AmharicTranslationTest extends TestCase
         ])->save();
 
         $package = SurprisePackage::query()->where('slug', 'standard-surprise')->sole();
-        $package->forceFill(['included_services_am' => ['Premium gift wrapping' => 'የአስተዳዳደር ማሸጊያ']])->save();
+        $package->forceFill(['occasion_services_am' => ['Premium gift packaging' => 'የአስተዳዳደር ማሸጊያ']])->save();
 
         $this->seed(AmharicTranslationSeeder::class);
 
         $this->assertSame('የአስተዳዳደር ትርጉም', $product->fresh()->name_am);
         $this->assertSame('የአስተዳዳደር አጭር መግለጫ', $product->fresh()->short_description_am);
         $this->assertSame(
-            ['Premium gift wrapping' => 'የአስተዳዳደር ማሸጊያ'],
-            $package->fresh()->included_services_am,
+            ['Premium gift packaging' => 'የአስተዳዳደር ማሸጊያ'],
+            $package->fresh()->occasion_services_am,
         );
     }
 
@@ -115,29 +114,29 @@ class AmharicTranslationTest extends TestCase
         $this->assertSame('የቀጥታ ዘፈን ትዕይንት', $artistPayload['translations']['am']['services']['Live Song Performance']);
 
         $package = SurprisePackage::query()->where('slug', 'vip-surprise')->sole();
+        $bundle = $this->fixturePackage('gift_bundle', null, [
+            'name' => 'Wedding Gift Bundle', 'slug' => 'wedding-gift-bundle',
+            'name_am' => 'የሰርግ የስጦታ ጥቅል',
+        ]);
         $buyer = User::factory()->create();
-        $order = Order::create([
+        $occasion = Occasion::query()->where('slug', 'wedding')->sole();
+        $order = $this->fixtureOrder([
             'order_number' => 'KG-AMHARIC-TRACKING',
             'user_id' => $buyer->id,
-            'buyer_mode' => 'local',
-            'buyer_name' => 'Test Buyer',
-            'buyer_email' => 'buyer@example.com',
-            'buyer_phone' => '+251911000000',
-            'buyer_country' => 'Ethiopia',
+            'occasion_id' => $occasion->id,
+            'surprise_package_id' => $bundle->id,
+            'service_package_id' => $package->id,
             'recipient_name' => 'Customer Entered Name',
-            'recipient_phone' => '+251922000000',
-            'delivery_city' => 'Addis Ababa',
             'sub_city' => 'Customer Entered Sub City',
-            'delivery_date' => now()->addDay()->toDateString(),
+            'delivery_address' => 'Customer Entered Address',
             'delivery_time_window' => '14:00 - 16:00',
-            'surprise_package_id' => $package->id,
             'artist_id' => $artist->id,
             'artist_booking_status' => 'confirmed',
             'artist_service' => 'Live Song Performance',
-            'currency' => 'ETB',
             'payment_status' => 'paid',
             'status' => 'surprise_arrangement',
         ]);
+        $occasion->artists()->syncWithoutDetaching([$artist->id]);
         $order->items()->create([
             'product_id' => $product->id,
             'product_name' => $product->name,
@@ -146,19 +145,17 @@ class AmharicTranslationTest extends TestCase
             'unit_price' => 1650,
             'total_price' => 1650,
         ]);
-        $addon = PackageAddon::query()->where('name', 'Handwritten Greeting Card')->sole();
-        $order->addons()->create([
-            'package_addon_id' => $addon->id,
-            'name' => $addon->name,
-            'unit_price' => 150,
-        ]);
 
         $tracking = StorefrontData::trackingOrder($order);
-        $this->assertSame('VIP Surprise', $tracking['package']);
+        $this->assertSame('Wedding', $tracking['occasion']);
+        $this->assertSame('Wedding Gift Bundle', $tracking['giftBundle']);
+        $this->assertSame('VIP Surprise', $tracking['serviceTier']);
         $this->assertSame('Teddy Afa', $tracking['artistName']);
         $this->assertSame('Live Song Performance', $tracking['artistService']);
         $this->assertSame('Customer Entered Sub City', $tracking['subCity']);
-        $this->assertSame('ቪአይፒ የድንገተኛ ደስታ ጥቅል', $tracking['translations']['am']['package']);
+        $this->assertSame('ሰርግ', $tracking['translations']['am']['occasion']);
+        $this->assertSame('የሰርግ የስጦታ ጥቅል', $tracking['translations']['am']['giftBundle']);
+        $this->assertSame('ቪአይፒ የድንገተኛ ደስታ ጥቅል', $tracking['translations']['am']['serviceTier']);
         $this->assertSame('ቴዲ አፋ', $tracking['translations']['am']['artistName']);
         $this->assertSame('የቀጥታ ዘፈን ትዕይንት', $tracking['translations']['am']['artistService']);
 
@@ -167,18 +164,22 @@ class AmharicTranslationTest extends TestCase
         $this->assertSame(['Flower Count: 24 Roses'], $demo['items'][0]['options']);
         $this->assertSame('የቀይ ሮዝ ስጦታ ሳጥን', $demo['items'][0]['translations']['am']['name']);
         $this->assertSame('የሮዝ ብዛት: ሃያ አራት ሮዝ', $demo['items'][0]['translations']['am']['options']['Flower Count: 24 Roses']);
-        $this->assertSame('VIP Surprise', $demo['package']['name']);
-        $this->assertSame('ቪአይፒ የድንገተኛ ደስታ ጥቅል', $demo['package']['translations']['am']['name']);
-        $this->assertSame('Handwritten Greeting Card', $demo['addons'][0]['name']);
-        $this->assertSame('በእጅ የተጻፈ የእንኳን ደስ ያለዎት ካርድ', $demo['addons'][0]['translations']['am']['name']);
+        $this->assertSame('Wedding Gift Bundle', $demo['giftBundle']['name']);
+        $this->assertSame('የሰርግ የስጦታ ጥቅል', $demo['giftBundle']['translations']['am']['name']);
+        $this->assertSame('VIP Surprise', $demo['serviceTier']['name']);
+        $this->assertSame('ቪአይፒ የድንገተኛ ደስታ ጥቅል', $demo['serviceTier']['translations']['am']['name']);
         $this->assertSame('Live Song Performance', $demo['artist']['service']);
         $this->assertSame('የቀጥታ ዘፈን ትዕይንት', $demo['artist']['translations']['am']['service']);
 
         $this->actingAs($buyer)->get('/dashboard')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
-            ->where('dashboardOrders.0.package', 'VIP Surprise')
+            ->where('dashboardOrders.0.occasion', 'Wedding')
+            ->where('dashboardOrders.0.giftBundle', 'Wedding Gift Bundle')
+            ->where('dashboardOrders.0.serviceTier', 'VIP Surprise')
+            ->where('dashboardOrders.0.artistName', 'Teddy Afa')
             ->where('dashboardOrders.0.statusKey', 'surprise_arrangement')
-            ->where('dashboardOrders.0.translations.am.package', 'ቪአይፒ የድንገተኛ ደስታ ጥቅል'));
+            ->where('dashboardOrders.0.translations.am.giftBundle', 'የሰርግ የስጦታ ጥቅል')
+            ->where('dashboardOrders.0.translations.am.serviceTier', 'ቪአይፒ የድንገተኛ ደስታ ጥቅል'));
 
         $occasion = Occasion::query()->where('slug', 'wedding')->sole();
         $this->assertSame('ሰርግ', StorefrontData::occasion($occasion)['translations']['am']['name']);

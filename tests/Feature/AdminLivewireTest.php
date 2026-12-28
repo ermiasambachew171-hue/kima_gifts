@@ -243,13 +243,16 @@ class AdminLivewireTest extends TestCase
             'participation_fee_usd' => 20,
             'is_available' => true,
         ]);
-        [$order] = $this->createPaidOrderWithCommittedStock();
         $deliveryDate = now()->addDays(3)->toDateString();
-        $order->update([
-            'delivery_date' => $deliveryDate,
+        $vip = $this->fixturePackage('service_tier', 'vip', ['slug' => 'vip-surprise']);
+        [$order] = $this->createPaidOrderWithCommittedStock([
+            'service_package_id' => $vip->id,
             'artist_id' => $artist->id,
             'artist_booking_status' => ArtistBookingStatus::Pending,
+            'artist_service' => 'Saxophone performance',
+            'delivery_date' => $deliveryDate,
         ]);
+        $order->occasion->artists()->syncWithoutDetaching([$artist->id]);
         $conflict = $order->replicate();
         $conflict->order_number = 'KG-LIVEWIRE-CONFLICT';
         $conflict->artist_booking_status = ArtistBookingStatus::Confirmed;
@@ -269,7 +272,7 @@ class AdminLivewireTest extends TestCase
     }
 
     /** @return array{0: Order, 1: Product} */
-    private function createPaidOrderWithCommittedStock(): array
+    private function createPaidOrderWithCommittedStock(array $orderAttributes = []): array
     {
         $category = Category::create(['name' => 'Flowers', 'slug' => 'flowers']);
         $product = Product::create([
@@ -277,7 +280,7 @@ class AdminLivewireTest extends TestCase
             'short_description' => 'Roses', 'description' => 'Roses', 'price_etb' => 1000, 'price_usd' => 20,
             'stock_quantity' => 3, 'is_active' => true,
         ]);
-        $order = Order::create([
+        $order = $this->fixtureOrder(array_merge([
             'order_number' => 'KG-LIVEWIRE-0001',
             'buyer_mode' => 'local', 'buyer_name' => 'Test Buyer',
             'buyer_email' => 'buyer@example.com', 'buyer_phone' => '+251911000000', 'buyer_country' => 'Ethiopia',
@@ -287,7 +290,7 @@ class AdminLivewireTest extends TestCase
             'currency' => 'ETB', 'subtotal' => 2000, 'delivery_fee' => 100, 'total_amount' => 2100,
             'payment_status' => PaymentStatus::Paid, 'status' => OrderStatus::PaymentConfirmed,
             'inventory_committed_at' => now(),
-        ]);
+        ], $orderAttributes));
         $order->items()->create([
             'product_id' => $product->id, 'product_name' => $product->name, 'quantity' => 2,
             'unit_price' => 1000, 'total_price' => 2000,

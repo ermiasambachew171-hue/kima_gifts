@@ -16,6 +16,7 @@ import TrackOrder from '../../resources/js/Pages/TrackOrder.vue';
 import { demoProducts } from '../../resources/js/Data/demo';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { useShop } from '../../resources/js/Stores/useShop';
+import { installCatalog } from './helpers';
 
 const fetchMock = vi.fn();
 const visitMock = vi.fn();
@@ -44,6 +45,7 @@ beforeEach(() => {
     document.body.appendChild(host);
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    installCatalog();
     const shop = useShop();
     shop.clearCart();
     shop.state.currency = 'ETB';
@@ -73,12 +75,13 @@ afterEach(() => {
 });
 
 async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa'): Promise<void> {
-    setPageProps({
+    installCatalog({}, {
         trackingOrder: {
             orderNumber: 'KG-TEST-1001', status: 'order_received', statusLabel: 'Order Received',
-            paymentStatus: 'pending', paymentMode, currency: 'ETB', total: 600,
+            paymentStatus: 'pending', paymentMode, currency: 'ETB', total: 2100,
             recipientName: 'Recipient', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Test address',
-            deliveryDate: '2026-12-20', deliveryTimeWindow: '10:00 - 12:00', package: 'VIP Surprise',
+            deliveryDate: '2026-12-20', deliveryTimeWindow: '10:00 - 12:00',
+            occasion: 'Gena / Christmas', giftBundle: 'Gena / Christmas Family Bundle', serviceTier: 'Standard Surprise',
             artistName: null, artistAvatar: null, artistService: null, proofMedia: [], history: [],
         },
         flash: {}, errors: {},

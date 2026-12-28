@@ -71,6 +71,7 @@ class CheckoutController extends Controller
     /** @return array<string, mixed> */
     private function validatedData(Request $request): array
     {
+        $this->rejectLegacyFields($request);
         $data = $request->validate([
             'checkout_key' => ['required', 'uuid'],
             'buyer_mode' => ['required', 'in:local,diaspora'],
@@ -96,16 +97,15 @@ class CheckoutController extends Controller
             'delivery.time_window' => ['required', 'string', 'max:50'],
             'delivery.instructions' => ['nullable', 'string', 'max:1000'],
             'gift_message' => ['nullable', 'string', 'max:500'],
-            'occasion' => ['nullable', 'string', 'max:60'],
             'is_anonymous' => ['nullable', 'boolean'],
             'items' => ['nullable', 'array', 'max:50'],
             'items.*.product_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
-            'package_slug' => ['nullable', 'string', 'max:190'],
-            'occasion_slug' => ['nullable', 'string', 'max:190'],
-            'addon_ids' => ['nullable', 'array', 'max:20'],
-            'addon_ids.*' => ['integer', 'distinct'],
+            'checkout_mode' => ['required', 'in:occasion_bundle'],
+            'package_slug' => ['required', 'string', 'max:190'],
+            'service_package_slug' => ['required', 'string', 'max:190'],
+            'occasion_slug' => ['required', 'string', 'max:190'],
             'artist_id' => ['nullable', 'integer'],
             'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
         ]);
@@ -120,6 +120,15 @@ class CheckoutController extends Controller
         }
 
         return $data;
+    }
+
+    private function rejectLegacyFields(Request $request): void
+    {
+        foreach (OrderPricing::LEGACY_PAYLOAD_FIELDS as $field) {
+            if ($request->exists($field)) {
+                throw ValidationException::withMessages([$field => 'Legacy package, tier, occasion, and paid add-on fields are not accepted.']);
+            }
+        }
     }
 
     /** @return array<string, mixed> */

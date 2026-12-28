@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App as VueApp, type Ref } from 'vue';
 import AppDatePicker from '../../resources/js/Components/UI/AppDatePicker.vue';
 import { setLocale } from '../../resources/js/Stores/useLocale';
+import { storeDateInput, tomorrowStoreDateInput } from '../../resources/js/Lib/dateLocale';
 
 let app: VueApp | undefined;
 let model: Ref<string | null>;
@@ -31,6 +32,18 @@ afterEach(() => {
     app = undefined;
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+});
+
+describe('store delivery-date boundary', () => {
+    it('uses the Addis Ababa calendar when UTC is still on the previous day', () => {
+        const instant = new Date('2026-12-18T22:30:00Z'); // 01:30 on December 19 in Addis Ababa.
+        expect(storeDateInput(instant)).toBe('2026-12-19');
+        expect(tomorrowStoreDateInput(instant)).toBe('2026-12-20');
+
+        const earlier = new Date('2026-12-18T20:30:00Z'); // 23:30 on December 18 in Addis Ababa.
+        expect(storeDateInput(earlier)).toBe('2026-12-18');
+        expect(tomorrowStoreDateInput(earlier)).toBe('2026-12-19');
+    });
 });
 
 describe('date picker text input', () => {

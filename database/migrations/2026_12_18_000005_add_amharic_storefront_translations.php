@@ -32,12 +32,7 @@ return new class extends Migration
             $table->string('name_am')->nullable()->after('name');
             $table->string('tagline_am')->nullable()->after('tagline');
             $table->text('description_am')->nullable()->after('description');
-            $table->json('included_services_am')->nullable()->after('included_services');
-        });
-
-        Schema::table('package_addons', function (Blueprint $table) {
-            $table->string('name_am')->nullable()->after('name');
-            $table->text('description_am')->nullable()->after('description');
+            $table->json('occasion_services_am')->nullable()->after('occasion_services');
         });
 
         Schema::table('artists', function (Blueprint $table) {
@@ -75,12 +70,8 @@ return new class extends Migration
             $table->dropColumn(['name_am', 'stage_name_am', 'bio_am', 'available_services_am']);
         });
 
-        Schema::table('package_addons', function (Blueprint $table) {
-            $table->dropColumn(['name_am', 'description_am']);
-        });
-
         Schema::table('surprise_packages', function (Blueprint $table) {
-            $table->dropColumn(['name_am', 'tagline_am', 'description_am', 'included_services_am']);
+            $table->dropColumn(['name_am', 'tagline_am', 'description_am', 'occasion_services_am']);
         });
 
         Schema::table('product_attribute_options', function (Blueprint $table) {

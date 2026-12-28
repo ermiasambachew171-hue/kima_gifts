@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\StorefrontData;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -19,6 +20,9 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'appName' => config('app.name'),
+            // Kept separate from page props so curated pages can display a subset
+            // while search, persisted bags, and fees still resolve every active record.
+            'storefrontCatalog' => fn (): array => StorefrontData::activeCatalog(),
             'currency' => $request->session()->get('currency', 'ETB'),
             'auth' => [
                 'user' => $request->user()?->only(['id', 'name', 'email', 'phone', 'country']),

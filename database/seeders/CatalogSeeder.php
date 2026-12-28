@@ -4,7 +4,6 @@ namespace Database\Seeders;
 
 use App\Models\Artist;
 use App\Models\Category;
-use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\ProductAttribute;
 use App\Models\SurprisePackage;
@@ -34,31 +33,22 @@ class CatalogSeeder extends Seeder
         }
 
         $packages = [
-            ['Standard Surprise', 'standard-surprise', 'standard', 'Beautifully simple. Thoughtfully delivered.', 500, 9, ['Premium gift wrapping', 'Personalized greeting card', 'Delivery photo proof'], false, false],
-            ['VIP Surprise', 'vip-surprise', 'vip', 'A memorable moment with an Ethiopian artist.', 2500, 45, ['Luxury gift presentation', 'Personal artist greeting', 'Live song or message', 'Photo and video proof'], true, true],
-            ['VVIP Surprise', 'vvip-surprise', 'vvip', 'An exclusive celebration, directed around them.', 7500, 135, ['Dedicated event coordinator', 'Full artist appearance', 'Custom venue decoration', 'Premium photo and film coverage'], true, false],
+            ['Standard Surprise', 'standard-surprise', 'standard', 'Beautifully simple. Thoughtfully delivered.', 500, 9, false],
+            ['VIP Surprise', 'vip-surprise', 'vip', 'A memorable moment with an Ethiopian artist.', 2500, 45, true],
+            ['VVIP Surprise', 'vvip-surprise', 'vvip', 'An exclusive celebration, directed around them.', 7500, 135, false],
+        ];
+        $occasionServices = [
+            'standard-surprise' => ['Delivery person only', 'Premium gift packaging', 'Handwritten letter', 'Delivery photo proof'],
+            'vip-surprise' => ['Celebrity greeting or performance', 'Luxury gift packaging', 'Handwritten letter', 'Photo and video capture'],
+            'vvip-surprise' => ['Dedicated event coordinator', 'Full celebrity appearance', 'Custom packaging and decoration', 'Premium photo and film coverage'],
         ];
 
-        foreach ($packages as [$name, $slug, $tier, $tagline, $etb, $usd, $services, $artist, $popular]) {
+        foreach ($packages as [$name, $slug, $tier, $tagline, $etb, $usd, $popular]) {
             SurprisePackage::updateOrCreate(['slug' => $slug], [
-                'name' => $name, 'tier_level' => $tier, 'tagline' => $tagline,
+                'name' => $name, 'package_type' => 'service_tier', 'tier_level' => $tier, 'tagline' => $tagline,
                 'description' => $tagline, 'price_etb' => $etb, 'price_usd' => $usd,
-                'included_services' => $services, 'requires_artist' => $artist,
+                'occasion_services' => $occasionServices[$slug],
                 'is_popular' => $popular, 'is_active' => true,
-            ]);
-        }
-
-        $addons = [
-            ['Handwritten Greeting Card', 'A personal note, carefully handwritten and presented.', 150, 3],
-            ['Reaction Photo & Video', 'Capture and share the recipient’s genuine reaction.', 300, 6],
-            ['Celebration Decoration', 'Balloons, fresh flowers, and elegant event styling.', 800, 15],
-            ['Premium Chocolate Box', 'An extra box of assorted fine chocolates.', 450, 8],
-        ];
-
-        foreach ($addons as [$name, $description, $etb, $usd]) {
-            PackageAddon::updateOrCreate(['name' => $name], [
-                'description' => $description, 'price_etb' => $etb, 'price_usd' => $usd,
-                'applicable_tiers' => ['standard', 'vip', 'vvip'], 'is_active' => true,
             ]);
         }
 

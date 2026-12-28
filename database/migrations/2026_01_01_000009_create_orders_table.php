@@ -22,13 +22,14 @@ return new class extends Migration
             $table->string('delivery_city')->index();
             $table->string('sub_city');
             $table->string('nearby_landmark')->nullable();
-            $table->text('delivery_address')->nullable();
+            $table->text('delivery_address');
             $table->date('delivery_date')->index();
             $table->string('delivery_time_window');
-            $table->string('occasion')->nullable();
+            $table->foreignId('occasion_id')->constrained()->restrictOnDelete();
             $table->text('greeting_card_message')->nullable();
             $table->text('special_instructions')->nullable();
-            $table->foreignId('surprise_package_id')->nullable()->constrained()->restrictOnDelete();
+            $table->foreignId('surprise_package_id')->constrained()->restrictOnDelete();
+            $table->foreignId('service_package_id')->constrained('surprise_packages')->restrictOnDelete();
             $table->foreignId('artist_id')->nullable()->constrained()->restrictOnDelete();
             $table->enum('artist_booking_status', ['not_required', 'pending', 'confirmed', 'declined'])->default('not_required')->index();
             $table->foreignId('assigned_staff_id')->nullable()->constrained('users')->nullOnDelete();
@@ -37,8 +38,8 @@ return new class extends Migration
             $table->enum('currency', ['ETB', 'USD'])->index();
             $table->decimal('subtotal', 12, 2)->default(0);
             $table->decimal('package_fee', 12, 2)->default(0);
+            $table->decimal('service_fee', 12, 2)->default(0);
             $table->decimal('artist_fee', 12, 2)->default(0);
-            $table->decimal('addons_fee', 12, 2)->default(0);
             $table->decimal('delivery_fee', 12, 2)->default(0);
             $table->decimal('total_amount', 12, 2)->default(0);
             $table->decimal('cost_gift_procurement', 12, 2)->default(0);

@@ -6,7 +6,6 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
 use App\Models\Order;
-use App\Models\SurprisePackage;
 use App\Services\ChapaService;
 use App\Services\DemoPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -56,14 +55,14 @@ class DemoPaymentTest extends TestCase
     public function test_demo_checkout_and_outcomes_never_contact_chapa_and_success_is_idempotent(): void
     {
         $this->enableDemo();
-        $package = $this->createPackage();
+        $package = $this->createSelection();
         $payload = $this->payload($package);
 
         $this->get('/checkout')->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Checkout')->where('paymentMode', 'demo'));
         $response = $this->postDemo('/api/v1/checkout/chapa/initialize', $payload);
         $response->assertCreated()->assertJson([
-            'payment_mode' => 'demo', 'payment_status' => 'pending', 'total' => 600,
+            'payment_mode' => 'demo', 'payment_status' => 'pending', 'total' => 2100,
         ]);
         $order = Order::query()->sole();
         $this->assertSame('demo', $order->payment_gateway);
@@ -75,7 +74,8 @@ class DemoPaymentTest extends TestCase
         $this->get(route('payment.demo.show', $order))->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('DemoPayment')
             ->where('demoOrder.orderNumber', $order->order_number)
-            ->where('demoOrder.package.name', 'VIP Surprise'));
+            ->where('demoOrder.giftBundle.name', 'Wedding Bundle')
+            ->where('demoOrder.serviceTier.name', 'Standard Surprise'));
 
         $this->postDemo(route('payment.demo.simulate', $order), ['outcome' => 'failed'])
             ->assertRedirect(route('payment.demo.show', $order));
@@ -147,7 +147,7 @@ class DemoPaymentTest extends TestCase
     public function test_demo_checkout_key_cannot_be_reused_for_real_chapa_checkout(): void
     {
         $this->enableDemo();
-        $payload = $this->payload($this->createPackage());
+        $payload = $this->payload($this->createSelection());
         $this->postDemo('/api/v1/checkout/chapa/initialize', $payload)
             ->assertCreated()->assertJson(['payment_mode' => 'demo']);
         $order = Order::query()->sole();
@@ -172,7 +172,7 @@ class DemoPaymentTest extends TestCase
             'status' => 'success',
             'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout', 'mode' => 'test'],
         ])]);
-        $payload = $this->payload($this->createPackage());
+        $payload = $this->payload($this->createSelection());
         $this->postDemo('/api/v1/checkout/chapa/initialize', $payload)
             ->assertCreated()->assertJson(['payment_mode' => 'chapa']);
         $order = Order::query()->sole();
@@ -205,33 +205,52 @@ class DemoPaymentTest extends TestCase
         config()->set('services.chapa.public_key', null);
     }
 
-    private function createPackage(): SurprisePackage
+    /** @return array<string, mixed> */
+    private function createSelection(): array
     {
-        return SurprisePackage::create([
-            'name' => 'VIP Surprise', 'slug' => 'vip-surprise', 'tier_level' => 'vip',
-            'tagline' => 'A thoughtful surprise', 'description' => 'A thoughtful surprise',
-            'price_etb' => 500, 'price_usd' => 10, 'included_services' => ['Gift wrapping'],
-            'requires_artist' => false, 'is_popular' => false, 'is_active' => true,
+        $product = $this->fixtureProduct([
+            'name' => 'Wedding Roses', 'slug' => 'wedding-roses',
+            'price_etb' => 1200, 'price_usd' => 20,
         ]);
+        $bundle = $this->fixturePackage('gift_bundle', null, [
+            'name' => 'Wedding Bundle', 'slug' => 'wedding-bundle',
+            'price_etb' => 500, 'price_usd' => 10,
+        ]);
+        $bundle->items()->create(['product_id' => $product->id, 'quantity' => 1, 'selected_options' => []]);
+        $standard = $this->fixturePackage('service_tier', 'standard', [
+            'name' => 'Standard Surprise', 'slug' => 'standard-surprise',
+            'price_etb' => 300, 'price_usd' => 5,
+        ]);
+        $occasion = $this->fixtureOccasion(
+            ['name' => 'Wedding', 'slug' => 'wedding'],
+            [$product->id],
+            [$bundle->id],
+        );
+
+        return compact('product', 'bundle', 'standard', 'occasion');
     }
 
     /** @return array<string, mixed> */
-    private function payload(SurprisePackage $package): array
+    private function payload(array $selection): array
     {
         return [
             'checkout_key' => (string) Str::uuid(),
             'buyer_mode' => 'local', 'currency' => 'ETB',
             'buyer' => ['name' => 'Buyer', 'email' => 'buyer@example.com', 'phone' => '+251911000000', 'country' => 'Ethiopia', 'city' => 'Addis Ababa'],
             'recipient' => ['name' => 'Recipient', 'phone' => '+251922000000', 'save' => false],
-            'delivery' => ['city' => 'Addis Ababa', 'sub_city' => 'Bole', 'address' => 'Test Address', 'date' => now()->addDay()->toDateString(), 'time_window' => '10:00 - 12:00'],
-            'items' => [], 'package_slug' => $package->slug, 'addon_ids' => [],
+            'delivery' => ['city' => 'Addis Ababa', 'sub_city' => 'Bole', 'address' => 'Test Address', 'date' => now()->addDays(2)->toDateString(), 'time_window' => '10:00 - 12:00'],
+            'items' => [],
+            'checkout_mode' => 'occasion_bundle',
+            'package_slug' => $selection['bundle']->slug,
+            'service_package_slug' => $selection['standard']->slug,
+            'occasion_slug' => $selection['occasion']->slug,
             'artist_id' => null, 'artist_service' => null,
         ];
     }
 
     private function createDemoOrder(): Order
     {
-        $order = Order::create([
+        $order = $this->fixtureOrder([
             'order_number' => 'KG-DEMO-'.Str::upper(Str::random(8)),
             'buyer_mode' => 'local', 'buyer_name' => 'Test Buyer',
             'buyer_email' => 'buyer@example.com', 'buyer_phone' => '+251911000000', 'buyer_country' => 'Ethiopia',

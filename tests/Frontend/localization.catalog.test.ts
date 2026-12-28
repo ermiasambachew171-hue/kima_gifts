@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { format } from 'date-fns';
 import {
-    addons, artistServiceLabel, artists, categories, moments, occasionCollections, packages, products,
+    allPackages, artistServiceLabel, artists, categories, moments, occasionCollections, packages, products,
 } from '../../resources/js/Lib/data';
 import { formatDisplayDate, t } from '../../resources/js/Lib/i18n';
 import { amharicDateLocale, canonicalDateInput } from '../../resources/js/Lib/dateLocale';
@@ -10,7 +10,7 @@ import { serverMessage } from '../../resources/js/Lib/serverMessages';
 import { setLocale } from '../../resources/js/Stores/useLocale';
 import { legalDocuments } from '../../resources/js/Data/legal';
 import {
-    demoAddons, demoArtists, demoCategories, demoMoments, demoOccasions, demoPackages, demoProducts,
+    demoArtists, demoCategories, demoHolidayPackages, demoMoments, demoOccasions, demoPackages, demoProducts,
 } from '../../resources/js/Data/demo';
 
 const ethiopic = /[\u1200-\u137f]/;
@@ -46,7 +46,6 @@ describe('storefront translation catalog coverage', () => {
         expect(occasionCollections().map((item) => item.name)).toEqual(demoOccasions.map(() => expect.stringMatching(ethiopic)));
         expect(localizedProducts.map((item) => item.name)).toEqual(demoProducts.map(() => expect.stringMatching(ethiopic)));
         expect(localizedPackages.map((item) => item.name)).toEqual(demoPackages.map(() => expect.stringMatching(ethiopic)));
-        expect(addons().map((item) => item.name)).toEqual(demoAddons.map(() => expect.stringMatching(ethiopic)));
         expect(localizedArtists.map((item) => item.name)).toEqual(demoArtists.map(() => expect.stringMatching(ethiopic)));
         expect(localizedMoments.map((item) => item.title)).toEqual(demoMoments.map(() => expect.stringMatching(ethiopic)));
 
@@ -54,7 +53,7 @@ describe('storefront translation catalog coverage', () => {
         expect(localizedProducts.map((item) => item.occasions)).toEqual(demoProducts.map((item) => item.occasions));
         expect(localizedProducts.flatMap((item) => item.attributes).map((item) => item.id)).toEqual(demoProducts.flatMap((item) => item.attributes).map((item) => item.id));
         expect(localizedProducts.flatMap((item) => item.attributes).flatMap((item) => item.options).map((item) => item.id)).toEqual(demoProducts.flatMap((item) => item.attributes).flatMap((item) => item.options).map((item) => item.id));
-        expect(localizedPackages.map((item) => item.includedServices)).toEqual(demoPackages.map((item) => item.includedServices));
+        expect(localizedPackages.map((item) => item.occasionServices)).toEqual(demoPackages.map((item) => item.occasionServices));
         expect(localizedArtists.map((item) => item.services)).toEqual(demoArtists.map((item) => item.services));
 
         for (const product of localizedProducts) {
@@ -69,12 +68,24 @@ describe('storefront translation catalog coverage', () => {
         }
     });
 
+    it('translates all six holiday presets while preserving their canonical slugs', () => {
+        const holidayIds = new Set(demoHolidayPackages.map((item) => item.id));
+        const localized = allPackages().filter((item) => holidayIds.has(item.id));
+
+        expect(localized).toHaveLength(6);
+        expect(localized.map((item) => item.slug)).toEqual(demoHolidayPackages.map((item) => item.slug));
+        expect(localized.map((item) => item.name)).toEqual(demoHolidayPackages.map(() => expect.stringMatching(ethiopic)));
+        for (const item of localized) {
+            expect(item.tagline).toMatch(ethiopic);
+            expect(item.description).toMatch(ethiopic);
+        }
+    });
+
     it('translates known server templates and preserves unknown message fallbacks', () => {
         const product = products()[0]!;
         const attribute = product.attributes[0]!;
-        const addon = addons()[0]!;
-        expect(serverMessage('Only 2 units are available across all configurations of Red Rose Gift Box.')).toBe(t(
-            'Only {stock} units are available across all configurations of {product}.',
+        expect(serverMessage('Only 2 units are available across the bundle and all extra configurations of Red Rose Gift Box.')).toBe(t(
+            'Only {stock} units are available across the bundle and all extra configurations of {product}.',
             { stock: 2, product: product.name },
         ));
         expect(serverMessage('Choose Flower Count for Red Rose Gift Box.')).toBe(t(
@@ -83,17 +94,9 @@ describe('storefront translation catalog coverage', () => {
         expect(serverMessage('Invalid Flower Count option for Red Rose Gift Box.')).toBe(t(
             'Invalid {attribute} option for {product}.', { attribute: attribute.name, product: product.name },
         ));
-        expect(serverMessage('Handwritten Greeting Card is not part of the selected occasion collection.')).toBe(t(
-            '{addon} is not part of the selected occasion collection.', { addon: addon.name },
-        ));
-        expect(serverMessage('Handwritten Greeting Card does not apply to this package.')).toBe(t(
-            '{addon} does not apply to this package.', { addon: addon.name },
-        ));
 
-        const unknownProduct = 'Only 2 units are available across all configurations of Customer Entered Gift.';
-        const unknownAddon = 'Customer Entered Addon does not apply to this package.';
+        const unknownProduct = 'Only 2 units are available across the bundle and all extra configurations of Customer Entered Gift.';
         expect(serverMessage(unknownProduct)).toBe(unknownProduct);
-        expect(serverMessage(unknownAddon)).toBe(unknownAddon);
         expect(serverMessage('Unrecognized server response')).toBe('Unrecognized server response');
 
         setLocale('en');

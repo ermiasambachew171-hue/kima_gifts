@@ -8,7 +8,6 @@ use App\Exceptions\InventoryException;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
-use App\Models\SurprisePackage;
 use App\Models\User;
 use App\Services\OrderInventory;
 use App\Services\OrderWorkflow;
@@ -134,21 +133,8 @@ class OrderWorkflowTest extends TestCase
     private function createOrder(OrderStatus $status, PaymentStatus $paymentStatus): Order
     {
         $buyer = User::factory()->create();
-        $package = SurprisePackage::create([
-            'name' => 'Standard Surprise',
-            'slug' => 'standard-surprise',
-            'tier_level' => 'standard',
-            'tagline' => 'Thoughtful delivery',
-            'description' => 'Thoughtful delivery',
-            'price_etb' => 500,
-            'price_usd' => 9,
-            'included_services' => ['Gift wrapping'],
-            'requires_artist' => false,
-            'is_popular' => false,
-            'is_active' => true,
-        ]);
 
-        return Order::create([
+        return $this->fixtureOrder([
             'order_number' => 'KG-TEST-0001',
             'user_id' => $buyer->id,
             'buyer_mode' => 'local',
@@ -162,7 +148,6 @@ class OrderWorkflowTest extends TestCase
             'sub_city' => 'Bole',
             'delivery_date' => now()->addDay()->toDateString(),
             'delivery_time_window' => '10:00 - 12:00',
-            'surprise_package_id' => $package->id,
             'artist_booking_status' => 'not_required',
             'currency' => 'ETB',
             'subtotal' => 1000,

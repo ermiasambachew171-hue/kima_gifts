@@ -1,4 +1,4 @@
-import { addons, canonicalAddon, canonicalProduct, localizedProduct, products } from '@/Lib/data';
+import { canonicalProduct, localizedProduct, products } from '@/Lib/data';
 import { t, type TranslationReplacement } from '@/Lib/i18n';
 import { useShop } from '@/Stores/useShop';
 import type { Product } from '@/Types';
@@ -16,23 +16,16 @@ function productNamed(name: string): ProductMatch | undefined {
     return [...catalog, ...bag].find((match) => match.canonical.name === name);
 }
 
-function addonNamed(name: string) {
-    return addons().find((addon) => canonicalAddon(addon).name === name);
-}
-
-/**
- * Translate only recognized server templates and canonical catalog values.
- * Unknown messages and unmatched snapshot names retain their original text.
- */
+/** Translate recognized server templates and canonical catalog values only. */
 export function serverMessage(
     message: string | null | undefined,
     replacements: Record<string, TranslationReplacement> = {},
 ): string {
     if (!message) return '';
-    let match = message.match(/^Only (\d+) units are available across all configurations of (.+)\.$/);
+    let match = message.match(/^Only (\d+) units are available across the bundle and all extra configurations of (.+)\.$/);
     if (match) {
         const product = productNamed(match[2]!);
-        return product ? t('Only {stock} units are available across all configurations of {product}.', {
+        return product ? t('Only {stock} units are available across the bundle and all extra configurations of {product}.', {
             stock: Number(match[1]), product: product.display.name,
         }) : t(message, replacements);
     }
@@ -42,18 +35,6 @@ export function serverMessage(
 
     match = message.match(/^Invalid (.+?) option for (.+)\.$/);
     if (match) return attributeMessage(message, match[1]!, match[2]!, true, replacements);
-
-    match = message.match(/^(.+) is not part of the selected occasion collection\.$/);
-    if (match) {
-        const addon = addonNamed(match[1]!);
-        return addon ? t('{addon} is not part of the selected occasion collection.', { addon: addon.name }) : t(message, replacements);
-    }
-
-    match = message.match(/^(.+) does not apply to this package\.$/);
-    if (match) {
-        const addon = addonNamed(match[1]!);
-        return addon ? t('{addon} does not apply to this package.', { addon: addon.name }) : t(message, replacements);
-    }
 
     return t(message, replacements);
 }

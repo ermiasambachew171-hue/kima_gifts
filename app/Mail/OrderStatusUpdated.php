@@ -23,6 +23,8 @@ class OrderStatusUpdated extends Mailable
 
     public function content(): Content
     {
+        $this->order->loadMissing(['occasion', 'package', 'servicePackage', 'artist']);
+
         return new Content(view: 'emails.order-status-updated');
     }
 }

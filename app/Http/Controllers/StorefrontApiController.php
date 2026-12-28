@@ -6,6 +6,7 @@ use App\Models\Artist;
 use App\Services\OrderPricing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class StorefrontApiController extends Controller
 {
@@ -20,7 +21,7 @@ class StorefrontApiController extends Controller
     public function availability(Request $request, Artist $artist): JsonResponse
     {
         $data = $request->validate([
-            'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
+            'date' => ['required', 'date_format:Y-m-d', 'after:today'],
         ]);
 
         return response()->json([
@@ -32,25 +33,31 @@ class StorefrontApiController extends Controller
 
     public function calculate(Request $request, OrderPricing $pricing): JsonResponse
     {
+        $this->rejectLegacyFields($request);
         $data = $request->validate([
             'currency' => ['required', 'in:ETB,USD'],
             'items' => ['nullable', 'array', 'max:50'],
             'items.*.product_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'items.*.options' => ['nullable', 'array'],
-            'package_slug' => ['nullable', 'string', 'max:190'],
-            'occasion_slug' => ['nullable', 'string', 'max:190'],
-            'addon_ids' => ['nullable', 'array', 'max:20'],
-            'addon_ids.*' => ['integer', 'distinct'],
+            'checkout_mode' => ['required', 'in:occasion_bundle'],
+            'package_slug' => ['required', 'string', 'max:190'],
+            'service_package_slug' => ['required', 'string', 'max:190'],
+            'occasion_slug' => ['required', 'string', 'max:190'],
             'artist_id' => ['nullable', 'integer'],
             'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
             'delivery' => ['required_with:artist_id', 'nullable', 'array'],
-            'delivery.date' => ['required_with:artist_id', 'nullable', 'date', 'after:today'],
+            'delivery.date' => ['required_with:artist_id', 'nullable', 'date_format:Y-m-d', 'after:today'],
         ]);
         $quote = $pricing->quote($data);
 
         return response()->json([
             'currency' => $quote['currency'],
+            'occasion' => [
+                'id' => $quote['occasion']->id,
+                'slug' => $quote['occasion']->slug,
+                'name' => $quote['occasion']->name,
+            ],
             'items' => array_map(fn (array $item): array => [
                 'product_id' => $item['product']->id,
                 'name' => $item['product']->name,
@@ -58,20 +65,27 @@ class StorefrontApiController extends Controller
                 'selected_options' => $item['options'],
                 'unit_price' => $item['unit_price'],
                 'total' => $item['total'],
+                'locked' => $item['locked'],
+                'package_item_id' => $item['package_item_id'],
             ], $quote['items']),
-            'package' => $quote['package'] ? ['id' => $quote['package']->id, 'name' => $quote['package']->name, 'unit_price' => $quote['package_fee']] : null,
+            'package' => ['id' => $quote['package']->id, 'name' => $quote['package']->name, 'unit_price' => $quote['package_fee']],
+            'service_package' => ['id' => $quote['service_package']->id, 'name' => $quote['service_package']->name, 'unit_price' => $quote['service_fee']],
             'artist' => $quote['artist'] ? ['id' => $quote['artist']->id, 'name' => $quote['artist']->name, 'unit_price' => $quote['artist_fee']] : null,
-            'addons' => $quote['addons']->map(fn ($addon): array => [
-                'id' => $addon->id,
-                'name' => $addon->name,
-                'unit_price' => (float) ($quote['currency'] === 'USD' ? $addon->price_usd : $addon->price_etb),
-            ])->values(),
             'subtotal' => $quote['subtotal'],
             'package_fee' => $quote['package_fee'],
+            'service_fee' => $quote['service_fee'],
             'artist_fee' => $quote['artist_fee'],
-            'addons_fee' => $quote['addons_fee'],
             'delivery_fee' => $quote['delivery_fee'],
             'total' => $quote['total'],
         ]);
+    }
+
+    private function rejectLegacyFields(Request $request): void
+    {
+        foreach (OrderPricing::LEGACY_PAYLOAD_FIELDS as $field) {
+            if ($request->exists($field)) {
+                throw ValidationException::withMessages([$field => 'Legacy package, tier, occasion, and paid add-on fields are not accepted.']);
+            }
+        }
     }
 }

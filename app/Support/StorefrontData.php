@@ -6,7 +6,6 @@ use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Occasion;
 use App\Models\Order;
-use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SavedRecipient;
 use App\Models\SurprisePackage;
@@ -15,6 +14,37 @@ use Illuminate\Support\Carbon;
 
 class StorefrontData
 {
+    /**
+     * Complete active records for client-side saved-line and navigation lookups.
+     * Page controllers still supply separate curated props for what a destination
+     * displays; this catalog must never be used to bypass server quote validation.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    public static function activeCatalog(): array
+    {
+        return [
+            'categories' => Category::active()->orderBy('sort_order')->orderBy('name')->get()
+                ->map(self::category(...))->values()->all(),
+            'occasions' => Occasion::active()
+                ->with([
+                    'packages' => fn ($query) => $query->active(),
+                    'products' => fn ($query) => $query->active(),
+                    'artists',
+                ])
+                ->orderBy('sort_order')->orderBy('name')->get()
+                ->map(self::occasionCatalog(...))->values()->all(),
+            'products' => Product::query()->active()->with(['category', 'attributes.options'])
+                ->orderByDesc('is_featured')->orderBy('name')->get()
+                ->map(self::product(...))->values()->all(),
+            'packages' => SurprisePackage::active()->with('items.product.attributes.options')
+                ->orderBy('price_etb')->get()->map(self::package(...))->values()->all(),
+            'artists' => Artist::query()->with('unavailabilities')
+                ->orderByDesc('is_featured')->orderBy('name')->get()
+                ->map(self::artist(...))->values()->all(),
+        ];
+    }
+
     /** @return array<string, mixed> */
     public static function category(Category $category): array
     {
@@ -44,6 +74,7 @@ class StorefrontData
             'slug' => $occasion->slug,
             'description' => $occasion->description,
             'image' => Media::url($occasion->image_path),
+            'video' => Media::url($occasion->video_path) ?: $occasion->video_url,
             'featured' => (bool) $occasion->is_featured,
             'sortOrder' => (int) $occasion->sort_order,
             'packageCount' => $packages->count(),
@@ -62,7 +93,6 @@ class StorefrontData
         return self::occasion($occasion) + [
             'productIds' => $occasion->products->modelKeys(),
             'packageIds' => $occasion->packages->modelKeys(),
-            'addonIds' => $occasion->addons->modelKeys(),
             'artistIds' => $occasion->artists->modelKeys(),
         ];
     }
@@ -122,40 +152,31 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function package(SurprisePackage $package): array
     {
+        $package->loadMissing(['items.product.attributes.options']);
+
         return [
             'id' => $package->id,
             'slug' => $package->slug,
             'name' => $package->name,
-            'tier' => (string) $package->tier_level,
+            'type' => $package->package_type,
+            'tier' => $package->tier_level,
             'tagline' => $package->tagline,
             'description' => $package->description,
             'priceEtb' => (float) $package->price_etb,
             'priceUsd' => (float) $package->price_usd,
-            'includedServices' => $package->included_services ?? [],
-            'requiresArtist' => (bool) $package->requires_artist,
+            'occasionServices' => $package->occasion_services ?? [],
+            'includedItems' => $package->items->map(fn ($item): array => [
+                'id' => $item->id,
+                'productId' => $item->product_id,
+                'quantity' => (int) $item->quantity,
+                'options' => $item->selected_options ?? [],
+            ])->values()->all(),
             'popular' => (bool) $package->is_popular,
             'translations' => self::am([
                 'name' => $package->name_am,
                 'tagline' => $package->tagline_am,
                 'description' => $package->description_am,
-                'includedServices' => $package->included_services_am ?? [],
-            ]),
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function addon(PackageAddon $addon): array
-    {
-        return [
-            'id' => $addon->id,
-            'name' => $addon->name,
-            'description' => $addon->description,
-            'priceEtb' => (float) $addon->price_etb,
-            'priceUsd' => (float) $addon->price_usd,
-            'applicableTiers' => $addon->applicable_tiers ?? [],
-            'translations' => self::am([
-                'name' => $addon->name_am,
-                'description' => $addon->description_am,
+                'occasionServices' => $package->occasion_services_am ?? [],
             ]),
         ];
     }
@@ -163,6 +184,19 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function artist(Artist $artist): array
     {
+        $unavailableDates = $artist->relationLoaded('unavailabilities')
+            ? $artist->unavailabilities
+                ->filter(fn ($date): bool => $date->unavailable_date->toDateString() >= now()->toDateString())
+                ->sortBy('unavailable_date')
+                ->map(fn ($date): string => $date->unavailable_date->toDateString())
+                ->values()->all()
+            : $artist->unavailabilities()
+                ->whereDate('unavailable_date', '>=', now()->toDateString())
+                ->orderBy('unavailable_date')
+                ->pluck('unavailable_date')
+                ->map(fn ($date): string => Carbon::parse($date)->toDateString())
+                ->values()->all();
+
         return [
             'id' => $artist->id,
             'slug' => $artist->slug,
@@ -177,12 +211,7 @@ class StorefrontData
             'services' => $artist->available_services ?? [],
             'available' => (bool) $artist->is_available,
             'featured' => (bool) $artist->is_featured,
-            'unavailableDates' => $artist->unavailabilities()
-                ->whereDate('unavailable_date', '>=', now()->toDateString())
-                ->orderBy('unavailable_date')
-                ->pluck('unavailable_date')
-                ->map(fn ($date): string => Carbon::parse($date)->toDateString())
-                ->values()->all(),
+            'unavailableDates' => $unavailableDates,
             'translations' => self::am([
                 'name' => $artist->name_am,
                 'stageName' => $artist->stage_name_am,
@@ -281,7 +310,9 @@ class StorefrontData
             'deliveryDate' => $order->delivery_date?->toDateString(),
             'deliveryTimeWindow' => $order->delivery_time_window,
             'giftMessage' => $order->greeting_card_message,
-            'package' => $order->package?->name,
+            'occasion' => $order->occasion?->name,
+            'giftBundle' => $order->package?->name,
+            'serviceTier' => $order->servicePackage?->name,
             'artistName' => $order->artist?->name,
             'artistAvatar' => $order->artist?->avatarUrl(),
             'artistBookingStatus' => $order->artist_booking_status->value,
@@ -304,7 +335,9 @@ class StorefrontData
                 'createdAt' => $history->created_at?->toIso8601String(),
             ])->values()->all(),
             'translations' => self::am([
-                'package' => $order->package?->name_am,
+                'occasion' => $order->occasion?->name_am,
+                'giftBundle' => $order->package?->name_am,
+                'serviceTier' => $order->servicePackage?->name_am,
                 'artistName' => $order->artist?->name_am,
                 'artistService' => $order->artist_service
                     ? ($order->artist?->available_services_am[$order->artist_service] ?? null)
@@ -322,7 +355,7 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function demoPaymentOrder(Order $order): array
     {
-        $order->load(['items.product.attributes.options', 'addons.packageAddon', 'package', 'artist']);
+        $order->load(['items.product.attributes.options', 'occasion', 'package', 'servicePackage', 'artist']);
 
         return [
             'id' => $order->id,
@@ -330,10 +363,14 @@ class StorefrontData
             'paymentStatus' => $order->payment_status->value,
             'statusLabel' => $order->status->label(),
             'currency' => $order->currency,
+            'occasion' => $order->occasion ? [
+                'name' => $order->occasion->name,
+                'translations' => self::am(['name' => $order->occasion->name_am]),
+            ] : null,
             'subtotal' => (float) $order->subtotal,
             'packageFee' => (float) $order->package_fee,
+            'serviceFee' => (float) $order->service_fee,
             'artistFee' => (float) $order->artist_fee,
-            'addonsFee' => (float) $order->addons_fee,
             'deliveryFee' => (float) $order->delivery_fee,
             'total' => (float) $order->total_amount,
             'items' => $order->items->map(function ($item): array {
@@ -367,22 +404,16 @@ class StorefrontData
                     ]),
                 ];
             })->values()->all(),
-            'package' => $order->package ? [
+            'giftBundle' => $order->package ? [
                 'name' => $order->package->name,
                 'total' => (float) $order->package_fee,
                 'translations' => self::am(['name' => $order->package->name_am]),
             ] : null,
-            'addons' => $order->addons->map(function ($addon): array {
-                $nameTranslation = $addon->packageAddon && $addon->packageAddon->name === $addon->name
-                    ? $addon->packageAddon->name_am
-                    : null;
-
-                return [
-                    'name' => $addon->name,
-                    'total' => (float) $addon->unit_price,
-                    'translations' => self::am(['name' => $nameTranslation]),
-                ];
-            })->values()->all(),
+            'serviceTier' => $order->servicePackage ? [
+                'name' => $order->servicePackage->name,
+                'total' => (float) $order->service_fee,
+                'translations' => self::am(['name' => $order->servicePackage->name_am]),
+            ] : null,
             'artist' => $order->artist ? [
                 'name' => $order->artist->name,
                 'service' => $order->artist_service,

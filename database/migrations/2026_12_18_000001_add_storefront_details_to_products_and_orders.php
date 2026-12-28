@@ -21,7 +21,7 @@ return new class extends Migration
             $table->string('buyer_city')->nullable()->after('buyer_country');
             $table->string('recipient_email')->nullable()->after('recipient_name');
             $table->string('recipient_alternate_phone', 32)->nullable()->after('recipient_phone');
-            $table->boolean('is_anonymous')->default(false)->after('occasion');
+            $table->boolean('is_anonymous')->default(false)->after('occasion_id');
         });
     }
 

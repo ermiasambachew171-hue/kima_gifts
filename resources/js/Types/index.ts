@@ -22,6 +22,7 @@ export interface Occasion extends TranslatableContent {
     slug: string;
     description: string;
     image?: string | null;
+    video?: string | null;
     featured: boolean;
     sortOrder: number;
     packageCount: number;
@@ -29,7 +30,6 @@ export interface Occasion extends TranslatableContent {
     startingPriceUsd?: number | null;
     productIds?: number[];
     packageIds?: number[];
-    addonIds?: number[];
     artistIds?: number[];
 }
 
@@ -70,27 +70,28 @@ export interface Product extends TranslatableContent {
     attributes: ProductAttribute[];
 }
 
+export interface PackageIncludedItem {
+    id: number;
+    productId: number;
+    quantity: number;
+    /** Laravel encodes an empty options map as [] in JSON. */
+    options: Record<string, number> | [];
+}
+
 export interface SurprisePackage extends TranslatableContent {
     id: number;
     slug: string;
     name: string;
-    tier: SurpriseTier;
+    type: 'gift_bundle' | 'service_tier';
+    /** Null for independent gift bundles; required for global service tiers. */
+    tier: SurpriseTier | null;
     tagline: string;
     description: string;
     priceEtb: number;
     priceUsd: number;
-    includedServices: string[];
-    requiresArtist: boolean;
+    occasionServices: string[];
+    includedItems?: PackageIncludedItem[];
     popular: boolean;
-}
-
-export interface Addon extends TranslatableContent {
-    id: number;
-    name: string;
-    description: string;
-    priceEtb: number;
-    priceUsd: number;
-    applicableTiers: SurpriseTier[];
 }
 
 export interface Artist extends TranslatableContent {
@@ -115,6 +116,10 @@ export interface CartItem {
     product: Product;
     quantity: number;
     selectedOptions: Record<string, number>;
+    /** Present only on server-owned lines rebuilt from the selected bundle. */
+    packageItemId?: number;
+    packageSlug?: string;
+    locked?: boolean;
 }
 
 export interface CartQuoteItem {
@@ -124,9 +129,10 @@ export interface CartQuoteItem {
 }
 
 export interface CartConfig {
+    checkoutMode: 'occasion_bundle' | null;
     packageSlug: string | null;
+    servicePackageSlug: string | null;
     occasionSlug: string | null;
-    addonIds: number[];
     artistId: number | null;
     artistService: string | null;
     deliveryDate: string | null;
@@ -157,8 +163,8 @@ export interface CartTotals {
     currency: Currency;
     subtotal: number;
     packageFee: number;
+    serviceFee: number;
     artistFee: number;
-    addonsFee: number;
     deliveryFee: number;
     total: number;
 }

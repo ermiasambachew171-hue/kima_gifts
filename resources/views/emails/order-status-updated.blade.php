@@ -8,6 +8,7 @@
             <h1 style="font-size:22px;color:#0d3b2e">{{ $order->status->label() }}</h1>
             <p style="line-height:1.7;color:#66736d">{{ $history->public_note }}</p>
             <p style="padding:16px;background:#faf8f5;border-radius:10px"><strong>Order:</strong> {{ $order->order_number }}</p>
+            <p style="line-height:1.7"><strong>Occasion:</strong> {{ $order->occasion?->name }}<br><strong>Gift bundle:</strong> {{ $order->package?->name }}<br><strong>Service tier:</strong> {{ $order->servicePackage?->name }}@if ($order->artist)<br><strong>Assigned artist:</strong> {{ $order->artist->name }} ({{ $order->artist_service }})@endif</p>
             <p><a href="{{ url('/track?order='.$order->order_number) }}" style="display:inline-block;background:#d4af37;color:#072a21;padding:13px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Track your surprise</a></p>
             <p style="font-size:12px;color:#718278">For your privacy, sign in with the buyer email or phone used at checkout to view full tracking details.</p>
         </div>

@@ -5,6 +5,7 @@ namespace App\Models;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
@@ -28,6 +29,11 @@ class Artist extends Model
     public function unavailabilities(): HasMany
     {
         return $this->hasMany(ArtistUnavailability::class);
+    }
+
+    public function occasions(): BelongsToMany
+    {
+        return $this->belongsToMany(Occasion::class, 'occasion_artist')->orderBy('sort_order');
     }
 
     public function orders(): HasMany

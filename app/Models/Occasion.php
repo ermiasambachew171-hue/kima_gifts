@@ -15,6 +15,7 @@ class Occasion extends Model
         return [
             'is_featured' => 'boolean',
             'is_active' => 'boolean',
+            'holiday_package_seed_version' => 'integer',
             'sort_order' => 'integer',
         ];
     }
@@ -26,12 +27,9 @@ class Occasion extends Model
 
     public function packages(): BelongsToMany
     {
-        return $this->belongsToMany(SurprisePackage::class, 'occasion_surprise_package')->orderBy('price_etb');
-    }
-
-    public function addons(): BelongsToMany
-    {
-        return $this->belongsToMany(PackageAddon::class, 'occasion_package_addon')->orderBy('price_etb');
+        return $this->belongsToMany(SurprisePackage::class, 'occasion_surprise_package')
+            ->where('package_type', 'gift_bundle')
+            ->orderBy('price_etb');
     }
 
     public function artists(): BelongsToMany

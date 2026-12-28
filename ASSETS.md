@@ -8,6 +8,8 @@ The layout and interaction direction were derived from the four user-supplied Ka
 
 The hero, product photography, and primary artist campaign images in `public/images/` were generated for this project. They are local assets; the storefront does not hotlink them.
 
+The Gena and Eid posters, holiday sheep/hen/eggs/oil/beverage catalog images, and `public/media/kima-hero.mp4` were also created for this project. The MP4 is a short silent slideshow fallback, not footage of a real delivery; admins can replace it with approved occasion videos. Holiday starter prices and stock in `HolidayPackageSeeder` require admin review before production use.
+
 ## Portrait photography
 
 - `artist-lily.jpg`: Pexels, “Photo of woman singing in music studio” — https://pexels.com/photo/photo-of-woman-singing-in-music-studio-2531728

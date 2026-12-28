@@ -1,10 +1,21 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App as VueApp } from 'vue';
+
+vi.mock('@/Lib/environment', () => ({
+    previewMode: false,
+    navigate: vi.fn(),
+    currentPath: () => window.location.pathname,
+    queryParams: () => new URLSearchParams(window.location.search),
+}));
+
 import CartDrawer from '../../resources/js/Components/CartDrawer.vue';
-import { demoAddons, demoArtists, demoPackages, demoProducts } from '../../resources/js/Data/demo';
+import { demoArtists, demoHolidayOccasions } from '../../resources/js/Data/demo';
+import { formatMoney } from '../../resources/js/Lib/pricing';
 import { selectionConfigurationError } from '../../resources/js/Lib/selection';
+import { setPageProps } from '../../resources/js/Lib/page';
 import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
+import { catalogPackages, catalogProducts, completeConfig, installCatalog } from './helpers';
 
 let app: VueApp | undefined;
 let host: HTMLDivElement;
@@ -15,6 +26,7 @@ beforeEach(() => {
     document.body.innerHTML = '';
     host = document.createElement('div');
     document.body.appendChild(host);
+    installCatalog();
     const shop = useShop();
     shop.clearCart();
     shop.state.currency = 'ETB';
@@ -26,40 +38,59 @@ afterEach(() => {
     app = undefined;
     host.remove();
     document.body.innerHTML = '';
+    setPageProps({});
 });
 
-describe('shared gift and surprise bag', () => {
-    it('itemizes the full selection and clears it without erasing drafts', async () => {
-        const shop = useShop();
-        const deliveryDate = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
-        shop.addItem(demoProducts[5]!, 1, {}); // Cuddly Teddy Bear: ETB 750.
-        shop.state.config = {
-            packageSlug: 'vvip-surprise', occasionSlug: 'wedding', addonIds: [2, 4], artistId: 1,
-            artistService: 'Live Song Performance', deliveryDate,
-        };
-        shop.state.cartOpen = true;
+async function mount(): Promise<void> {
+    useShop().state.cartOpen = true;
+    app = createApp(CartDrawer);
+    app.mount(host);
+    await nextTick();
+}
+
+function drawer(): HTMLElement {
+    return document.body.querySelector<HTMLElement>('aside[aria-label="Shopping bag"]')!;
+}
+
+function selectBundle(tier = 'standard-surprise') {
+    const shop = useShop();
+    const deliveryDate = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+    shop.state.config = completeConfig({
+        servicePackageSlug: tier,
+        artistId: tier === 'standard-surprise' ? null : 1,
+        artistService: tier === 'standard-surprise' ? null : 'Live Song Performance',
+        deliveryDate,
+    });
+    const bundle = catalogPackages.find((item) => item.slug === 'gena-gold-bundle')!;
+    expect(shop.syncPackageItems(bundle, catalogProducts)).toBe(true);
+    return { shop, deliveryDate };
+}
+
+describe('shared occasion bag', () => {
+    it('itemizes locked gifts, extras, bundle and tier, then clears without erasing drafts', async () => {
+        const { shop, deliveryDate } = selectBundle();
+        shop.addItem(catalogProducts.find((item) => item.id === 106)!, 2, {}, { openCart: false });
         sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({ buyerName: 'Keep This Draft' }));
-        app = createApp(CartDrawer);
-        app.mount(host);
-        await nextTick();
+        await mount();
 
-        const drawer = () => document.body.querySelector<HTMLElement>('aside[aria-label="Shopping bag"]')!;
-        expect(shop.selectionCount.value).toBe(5);
-        expect(drawer().textContent).toContain('Cuddly Teddy Bear');
-        expect(drawer().textContent).toContain('VVIP Surprise');
-        expect(drawer().textContent).toContain('Wedding collection');
-        expect(drawer().textContent).toContain('Teddy Afa');
-        expect(drawer().textContent).toContain('Reaction Photo & Video');
-        expect(drawer().textContent).toContain('Premium Chocolate Box');
-        expect(drawer().textContent).toContain('Current selection total');
-        expect(drawer().textContent).toContain('ETB 12,600');
+        expect(drawer().textContent).toContain('Gena / Christmas Gold Bundle');
+        expect(drawer().textContent).toContain('Standard Surprise');
+        expect(drawer().textContent).toContain('Gena / Christmas');
+        expect(drawer().textContent).toContain('Holiday Sheep');
+        expect(drawer().textContent).toContain('Assorted Holiday Sweets');
+        expect(drawer().textContent).toContain('Locked in bundle');
+        expect(drawer().textContent).toContain('Optional occasion extra');
+        expect(drawer().textContent).not.toContain('Teddy Afa');
+        expect(drawer().textContent).toContain(formatMoney(shop.packageFee.value, 'ETB'));
+        expect(drawer().textContent).toContain(formatMoney(shop.serviceFee.value, 'ETB'));
+        expect(drawer().textContent).toContain(formatMoney(shop.total.value, 'ETB'));
+        expect(drawer().querySelector('[aria-label="Remove Holiday Sheep"]')).toBeNull();
 
-        const removeAddon = [...drawer().querySelectorAll<HTMLButtonElement>('button')]
-            .find((button) => button.getAttribute('aria-label') === 'Remove Reaction Photo & Video')!;
-        removeAddon.click();
+        const remove = drawer().querySelector<HTMLButtonElement>('[aria-label="Remove Assorted Holiday Sweets"]')!;
+        remove.click();
         await nextTick();
-        expect(shop.state.config.addonIds).toEqual([4]);
-        expect(drawer().textContent).toContain('ETB 12,300');
+        expect(shop.state.items.some((item) => !item.packageSlug && item.product.id === 106)).toBe(false);
+        expect(shop.state.items.filter((item) => item.packageSlug)).toHaveLength(5);
 
         const clear = [...drawer().querySelectorAll<HTMLButtonElement>('button')]
             .find((button) => button.textContent?.trim() === 'Clear bag')!;
@@ -76,18 +107,65 @@ describe('shared gift and surprise bag', () => {
         expect(drawer().textContent).toContain('Your bag is waiting');
     });
 
-    it('rejects incompatible artist packages and unavailable artist dates', () => {
-        const artist = demoArtists[0]!;
-        const unavailableDate = artist.unavailableDates![0]!;
-        const base = {
-            packageSlug: 'standard-surprise', occasionSlug: null, addonIds: [], artistId: artist.id,
-            artistService: artist.services[0]!, deliveryDate: unavailableDate,
+    it('synchronizes complete presets atomically and rejects duplicate products without changing the bag', () => {
+        const { shop } = selectBundle();
+        shop.addItem(catalogProducts.find((item) => item.id === 106)!, 1, {}, { openCart: false });
+        const before = JSON.parse(JSON.stringify(shop.state.items));
+        const bundle = catalogPackages.find((item) => item.slug === 'gena-gold-bundle')!;
+        const duplicate = {
+            ...bundle,
+            includedItems: [...bundle.includedItems!, { ...bundle.includedItems![0]!, id: 9999 }],
         };
-        expect(selectionConfigurationError(base, demoPackages[0], artist, demoAddons.slice(0, 0)))
-            .toContain('does not include artist services');
+        expect(shop.syncPackageItems(duplicate, catalogProducts)).toBe(false);
+        expect(shop.state.items).toEqual(before);
 
+        const missingProduct = {
+            ...bundle,
+            includedItems: bundle.includedItems!.map((item, index) => index === 2
+                ? { ...item, productId: 999999 }
+                : item),
+        };
+        expect(shop.syncPackageItems(missingProduct, catalogProducts)).toBe(false);
+        expect(shop.state.items).toEqual(before);
+        expect(shop.syncPackageItems(bundle, catalogProducts)).toBe(true);
+        expect(shop.state.items.filter((item) => item.locked)).toHaveLength(bundle.includedItems!.length);
+    });
+
+    it('shows an assigned VIP artist only while required and blocks invalid artist configurations', async () => {
+        const { shop } = selectBundle('vip-surprise');
+        await mount();
+        expect(drawer().textContent).toContain('Teddy Afa');
+        expect(drawer().textContent).toContain('Live Song Performance');
+        expect(drawer().textContent).toContain(formatMoney(shop.artistFee.value, 'ETB'));
+
+        const remove = [...drawer().querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.trim() === 'Remove artist')!;
+        remove.click();
+        await nextTick();
+        expect(shop.state.config.artistId).toBeNull();
+        expect(shop.artistFee.value).toBe(0);
+        expect(drawer().textContent).not.toContain('Assigned occasion artist');
+        expect(drawer().textContent).toContain('VIP and VVIP require an artist');
+
+        const artist = demoArtists[0]!;
+        const bundle = catalogPackages.find((item) => item.slug === 'gena-gold-bundle')!;
+        const vip = catalogPackages.find((item) => item.slug === 'vip-surprise')!;
+        const standard = catalogPackages.find((item) => item.slug === 'standard-surprise')!;
+        const occasion = demoHolidayOccasions[0]!;
+        const base = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: artist.id,
+            artistService: artist.services[0], deliveryDate: artist.unavailableDates![0],
+        });
+        expect(selectionConfigurationError(base, bundle, artist, undefined, vip, occasion))
+            .toContain('unavailable on the selected date');
         expect(selectionConfigurationError(
-            { ...base, packageSlug: 'vip-surprise' }, demoPackages[1], artist, [],
-        )).toContain('unavailable on the selected date');
+            { ...base, servicePackageSlug: 'standard-surprise' }, bundle, artist, undefined, standard, occasion,
+        )).toContain('Standard is delivery-person-only');
+        expect(selectionConfigurationError(
+            base, bundle, artist, undefined, vip, { ...occasion, artistIds: [] },
+        )).toContain('assigned to this occasion');
+        expect(selectionConfigurationError(
+            base, bundle, artist, undefined, vip, { ...occasion, artistIds: undefined },
+        )).toContain('assigned to this occasion');
     });
 });

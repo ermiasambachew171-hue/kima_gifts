@@ -50,20 +50,25 @@ class OccasionResource extends Resource
                     ->helperText('Optional. Blank Amharic content falls back to English on the storefront.'),
                 FileUpload::make('image_path')->image()->disk('public')->directory('occasions')
                     ->maxSize(8192)->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
-                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'occasions')),
+                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'occasions'))
+                    ->helperText('Used as the occasion/holiday poster and as the video poster.'),
+                FileUpload::make('video_path')->label('Header video (optional)')->disk('public')->directory('occasions')
+                    ->maxSize(81920)->acceptedFileTypes(['video/mp4', 'video/quicktime'])
+                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'occasions'))
+                    ->helperText('MP4 or MOV, up to 80 MB. Featured occasions with video can be highlighted in the homepage hero.'),
+                TextInput::make('video_url')->label('External header video URL (optional)')->url()->maxLength(255)
+                    ->helperText('Used when no uploaded video is present. Prefer a direct MP4/WebM URL.'),
                 TextInput::make('sort_order')->integer()->default(0)->required(),
                 Toggle::make('is_featured')->default(false)->helperText('Featured active occasions appear on the homepage.'),
                 Toggle::make('is_active')->default(true)->helperText('Inactive occasion pages return not found.'),
             ]),
-            Section::make('Curated catalog')->description('Choose the existing records customers see on this occasion page. Prices, stock, artist availability, and checkout validation still come from the original catalog records.')->schema([
+            Section::make('Curated catalog')->description('Choose the gifts, independent bundles, and artists available on this occasion page. Prices, stock, membership, and availability are rechecked by the server.')->schema([
                 Select::make('products')->relationship('products', 'name', fn (Builder $query): Builder => $query->active())
-                    ->multiple()->searchable()->preload()->helperText('Active gifts assigned to this collection.'),
-                Select::make('packages')->relationship('packages', 'name', fn (Builder $query): Builder => $query->active())
-                    ->multiple()->searchable()->preload()->helperText('Active surprise packages assigned to this collection.'),
-                Select::make('addons')->relationship('addons', 'name', fn (Builder $query): Builder => $query->active())
-                    ->multiple()->searchable()->preload()->helperText('Active add-ons assigned to this collection; package tier rules still apply.'),
+                    ->multiple()->searchable()->preload()->helperText('Active gifts eligible as optional extras, except products locked in the selected bundle.'),
+                Select::make('packages')->relationship('packages', 'name', fn (Builder $query): Builder => $query->active()->giftBundles())
+                    ->multiple()->searchable()->preload()->helperText('Assign multiple independent gift bundles. Each keeps its own complete gift list and fee; global service tiers need no occasion assignment.'),
                 Select::make('artists')->relationship('artists', 'name')
-                    ->multiple()->searchable()->preload()->helperText('Artists assigned to this collection; current availability is checked when booking.'),
+                    ->multiple()->searchable()->preload()->helperText('Only these artists can fulfill VIP/VVIP orders for this occasion. Standard never takes an artist.'),
             ])->columns(2),
         ]);
     }
@@ -76,8 +81,7 @@ class OccasionResource extends Resource
             TextColumn::make('name')->searchable()->sortable(),
             TextColumn::make('slug')->searchable()->toggleable(),
             TextColumn::make('products_count')->counts('products')->label('Gifts')->sortable(),
-            TextColumn::make('packages_count')->counts('packages')->label('Packages')->sortable(),
-            TextColumn::make('addons_count')->counts('addons')->label('Add-ons')->sortable()->toggleable(),
+            TextColumn::make('packages_count')->counts('packages')->label('Gift bundles')->sortable(),
             TextColumn::make('artists_count')->counts('artists')->label('Artists')->sortable()->toggleable(),
             TextColumn::make('sort_order')->sortable(),
             IconColumn::make('is_featured')->boolean(),

@@ -22,7 +22,7 @@ onBeforeUnmount(() => {
 });
 const links = computed(() => [
     { label: t('Gifts'), href: '/gifts', icon: Gift, active: path.value.startsWith('/gifts') || path.value.startsWith('/products') },
-    { label: t('Packages'), href: '/surprise-packages', icon: PackageOpen, active: path.value.startsWith('/surprise-packages') },
+    { label: t('Occasions'), href: '/#occasions', icon: PackageOpen, active: path.value.startsWith('/occasions') },
     { label: t('Track order'), href: '/track-order', icon: MapPinned, active: path.value.startsWith('/track') },
     { label: authenticated.value ? t('My account') : t('Login'), href: accountHref.value, icon: authenticated.value ? UserRound : LogIn, active: path.value.startsWith('/dashboard') || path.value.startsWith('/login') || path.value.startsWith('/register') },
 ]);

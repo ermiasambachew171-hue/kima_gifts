@@ -15,6 +15,7 @@ class DatabaseSeeder extends Seeder
             OccasionSeeder::class,
             ShowcaseSeeder::class,
             AmharicTranslationSeeder::class,
+            HolidayPackageSeeder::class,
         ]);
     }
 }

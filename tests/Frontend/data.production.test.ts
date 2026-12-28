@@ -8,8 +8,11 @@ vi.mock('@/Lib/environment', () => ({
     queryParams: () => new URLSearchParams(window.location.search),
 }));
 
-import { demoCategories, demoMoments, demoPackages, demoProducts } from '../../resources/js/Data/demo';
-import { categories, findProduct, moments, packages, products } from '../../resources/js/Lib/data';
+import { demoArtists, demoCategories, demoMoments, demoOccasions, demoPackages, demoProducts } from '../../resources/js/Data/demo';
+import {
+    allOccasionCollections, allPackages, allProducts, artists, canonicalProduct,
+    categories, findProduct, moments, packages, products,
+} from '../../resources/js/Lib/data';
 import { setPageProps } from '../../resources/js/Lib/page';
 
 beforeEach(() => setPageProps({}));
@@ -36,5 +39,25 @@ describe('production storefront data', () => {
         expect(packages()).toEqual([serverPackage]);
         expect(products()).not.toEqual(demoProducts);
         expect(packages()).not.toEqual(demoPackages);
+    });
+
+    it('uses the complete shared catalog for saved lines on partial pages', () => {
+        const visible = { ...demoProducts[0]!, id: 900, name: 'Visible Gift' };
+        const saved = { ...demoProducts[1]!, id: 901, name: 'Saved Holiday Gift' };
+        const visiblePackage = { ...demoPackages[0]!, id: 910, slug: 'visible-package' };
+        const savedPackage = { ...demoPackages[1]!, id: 911, slug: 'saved-holiday-package' };
+        setPageProps({
+            products: [visible], packages: [visiblePackage],
+            storefrontCatalog: {
+                categories: demoCategories, occasions: demoOccasions, products: [visible, saved],
+                packages: [visiblePackage, savedPackage], artists: demoArtists,
+            },
+        });
+
+        expect(allProducts().map((product) => product.id)).toEqual([900, 901]);
+        expect(allPackages().map((item) => item.id)).toEqual([910, 911]);
+        expect(artists()).toEqual(demoArtists);
+        expect(allOccasionCollections()).toEqual(demoOccasions);
+        expect(canonicalProduct({ ...saved, name: 'Localized saved name' }).name).toBe('Saved Holiday Gift');
     });
 });

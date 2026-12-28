@@ -107,6 +107,7 @@ class OrderQuickActions
             ->icon('heroicon-o-musical-note')
             ->color('warning')
             ->visible(fn (Order $record): bool => (bool) $record->artist_id
+                && (bool) $record->servicePackage?->requiresArtist()
                 && (auth()->user()?->can('manage_artist_bookings') ?? false))
             ->schema([
                 Select::make('artist_booking_status')->label('Artist booking status')->required()
@@ -133,8 +134,12 @@ class OrderQuickActions
                     $artist = $locked->artist_id
                         ? Artist::query()->with('unavailabilities')->lockForUpdate()->find($locked->artist_id)
                         : null;
-                    if (! $artist) {
-                        throw ValidationException::withMessages(['artist_booking_status' => 'Assign an artist before updating the booking.']);
+                    if (! $artist || ! $locked->servicePackage?->requiresArtist()) {
+                        throw ValidationException::withMessages(['artist_booking_status' => 'Only VIP/VVIP orders with an assigned artist can update an artist booking.']);
+                    }
+                    $assigned = $locked->occasion?->artists()->whereKey($artist->id)->exists() ?? false;
+                    if (! $assigned || ! in_array($locked->artist_service, $artist->available_services ?? [], true)) {
+                        throw ValidationException::withMessages(['artist_booking_status' => 'The artist or service is no longer assigned to this occasion. Review the order before updating the booking.']);
                     }
 
                     if ($status === ArtistBookingStatus::Confirmed) {

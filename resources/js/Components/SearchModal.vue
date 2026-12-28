@@ -2,7 +2,7 @@
 import IconLabel from '@/Components/UI/IconLabel.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import { Search } from 'lucide-vue-next';
-import { productSearchText, products } from '@/Lib/data';
+import { allProducts as products, productSearchText } from '@/Lib/data';
 import { t } from '@/Lib/i18n';
 import { useShop } from '@/Stores/useShop';
 import AppLink from '@/Components/UI/AppLink.vue';

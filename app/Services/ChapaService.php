@@ -53,7 +53,7 @@ class ChapaService
                 throw new PaymentException('A payment attempt is already being processed. Please check tracking or contact support before retrying.', 409);
             }
 
-            $order->loadMissing(['items', 'addons', 'package', 'artist']);
+            $order->loadMissing(['items', 'occasion', 'package', 'servicePackage', 'artist']);
             $txRef = 'kima-'.Str::lower(Str::random(24));
             $transaction = $order->paymentTransactions()->create([
                 'tx_ref' => $txRef,
@@ -75,11 +75,11 @@ class ChapaService
                 'return_url' => config('services.chapa.return_url') ?: route('payment.chapa.return'),
                 'customization' => [
                     'title' => 'Kima Gifts',
-                    'description' => "Payment for order {$order->order_number}",
+                    'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
                 ],
                 'meta' => [
                     'hide_receipt' => false,
-                    'payment_reason' => 'Kima gift and surprise order',
+                    'payment_reason' => 'Kima occasion gift bundle and service tier order',
                     'invoices' => $this->invoices($order),
                 ],
             ];
@@ -411,13 +411,14 @@ class ChapaService
             'value' => $item->quantity.' × '.number_format((float) $item->unit_price, 2),
         ])->all();
         if ($order->package) {
-            $invoices[] = ['key' => $order->package->name, 'value' => number_format((float) $order->package_fee, 2)];
+            $bundleLabel = collect([$order->occasion?->name, $order->package->name])->filter()->implode(' · ');
+            $invoices[] = ['key' => $bundleLabel, 'value' => number_format((float) $order->package_fee, 2)];
+        }
+        if ($order->servicePackage) {
+            $invoices[] = ['key' => $order->servicePackage->name, 'value' => number_format((float) $order->service_fee, 2)];
         }
         if ($order->artist) {
             $invoices[] = ['key' => $order->artist->name, 'value' => number_format((float) $order->artist_fee, 2)];
-        }
-        foreach ($order->addons as $addon) {
-            $invoices[] = ['key' => $addon->name, 'value' => number_format((float) $addon->unit_price, 2)];
         }
         $invoices[] = ['key' => 'Delivery', 'value' => number_format((float) $order->delivery_fee, 2)];
 

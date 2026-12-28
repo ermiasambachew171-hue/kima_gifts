@@ -69,7 +69,7 @@ class OrderTrackingController extends Controller
             'phone' => ['nullable', 'string', 'max:32'],
         ]);
         $orderNumber = $data['order_number'] ?? $data['order'] ?? null;
-        $order = Order::query()->with(['package', 'artist', 'histories'])
+        $order = Order::query()->with(['occasion', 'package', 'servicePackage', 'artist', 'histories'])
             ->where('order_number', $orderNumber)->first();
 
         if (! $order || ! OrderAccess::allows($request, $order, $data['email'] ?? null, $data['phone'] ?? null)) {

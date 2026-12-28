@@ -6,7 +6,7 @@ import { useShop } from '@/Stores/useShop';
 withDefaults(defineProps<{
     note?: string;
 }>(), {
-    note: 'Remove all gifts, packages, artists, and add-ons? Entered contact and delivery details will be kept.',
+    note: 'Remove all gifts, the occasion bundle, service tier, and assigned artist? Entered contact and delivery details will be kept.',
 });
 
 const emit = defineEmits<{ cleared: [] }>();

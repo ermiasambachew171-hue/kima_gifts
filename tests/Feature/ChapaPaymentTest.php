@@ -499,7 +499,7 @@ class ChapaPaymentTest extends TestCase
 
     private function createOrder(): Order
     {
-        $order = Order::create([
+        $order = $this->fixtureOrder([
             'order_number' => 'KG-TEST-'.fake()->unique()->numerify('######'),
             'buyer_mode' => 'local',
             'buyer_name' => 'Test Buyer',

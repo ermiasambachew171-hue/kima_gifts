@@ -12,13 +12,15 @@ return new class extends Migration
             $table->id();
             $table->string('name');
             $table->string('slug')->unique();
-            $table->enum('tier_level', ['standard', 'vip', 'vvip'])->unique();
+            $table->enum('package_type', ['gift_bundle', 'service_tier'])->index();
+            // Only the three global service tiers use this value. Its unique
+            // nullable definition permits any number of independent bundles.
+            $table->enum('tier_level', ['standard', 'vip', 'vvip'])->nullable()->unique();
             $table->string('tagline');
             $table->text('description');
             $table->decimal('price_etb', 12, 2)->default(0);
             $table->decimal('price_usd', 10, 2)->default(0);
-            $table->json('included_services');
-            $table->boolean('requires_artist')->default(false);
+            $table->json('occasion_services')->nullable();
             $table->boolean('is_popular')->default(false);
             $table->boolean('is_active')->default(true)->index();
             $table->timestamps();

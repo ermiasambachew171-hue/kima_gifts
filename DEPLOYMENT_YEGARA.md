@@ -4,7 +4,7 @@
 
 Confirm the Yegara plan provides:
 
-- PHP 8.3 or newer with `gd`, `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, and `fileinfo`.
+- PHP 8.3 or newer with `gd`, `intl`, `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, and `fileinfo`. `ext-intl` is required by the locked dependencies and localized storefront.
 - MySQL 8.0+ and a database user with permission to create/alter tables.
 - HTTPS, cPanel cron, writable `storage/` and `bootstrap/cache/`, and symbolic-link support for public uploads.
 - Apache `mod_rewrite` and permission to use the supplied `.htaccess` files.
@@ -67,6 +67,7 @@ Create `.env` in the project root on the server from `.env.production.example`. 
 | --- | --- |
 | `APP_ENV` / `APP_DEBUG` | `production` / `false` |
 | `APP_URL` | Canonical HTTPS origin, without a trailing slash |
+| `APP_TIMEZONE` | `Africa/Addis_Ababa`; keeps delivery-date cutoffs aligned with the storefront around UTC midnight |
 | `APP_KEY` | Unique key generated with `php artisan key:generate` |
 | `DB_*` | Yegara MySQL 8 database and credentials |
 | `TRUSTED_PROXIES` | Actual cPanel/CDN proxy IPs; use `127.0.0.1` only when Apache connects directly from localhost |
@@ -140,7 +141,7 @@ Complete these checks on staging first:
 - [ ] Homepage, catalog, product options, packages, artist profiles, moments, login/register, and dashboard load over HTTPS with no mixed-content errors.
 - [ ] All four roles have only their intended Filament/Shield access; financial reports require `view_financial_reports`.
 - [ ] Cart and currency survive reload; checkout totals are recalculated from server database prices.
-- [ ] Individual gifts can be combined with package add-ons; required options, quantities, removal, aggregate stock, line prices, and checkout totals match the server quote.
+- [ ] Every active occasion has an assigned, complete gift bundle; customers can pair it with an independent tier and eligible non-preset extras. Required options, quantities, removal, aggregate stock, line prices, and checkout totals match the server quote.
 - [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
 - [ ] Privacy and Terms open from checkout/registration without clearing entered data, and modal copy matches the standalone legal pages.
 - [ ] Reduced-motion mode disables golden drift/pointer transforms and mobile-navigation motion; the bottom navigation remains usable at narrow widths.

@@ -1,4 +1,5 @@
-import type { Addon, Artist, Category, Moment, Occasion, Product, SurprisePackage } from '@/Types';
+import type { Artist, Category, Moment, Occasion, Product, SurprisePackage } from '@/Types';
+import { storeDateInput } from '@/Lib/dateLocale';
 
 export const demoCategories: Category[] = [
     { id: 1, name: 'Flowers & Bouquets', slug: 'flowers-bouquets', image: '/images/red-rose-bouquet.jpg', description: 'Fresh flowers, arranged by hand.' },
@@ -59,50 +60,204 @@ export const demoProducts: Product[] = [
 ];
 
 export const demoPackages: SurprisePackage[] = [
-    { id: 1, slug: 'standard-surprise', name: 'Standard Surprise', tier: 'standard', tagline: 'Beautifully simple. Thoughtfully delivered.', description: 'A simple and affordable way to make someone feel special.', priceEtb: 500, priceUsd: 9, includedServices: ['Premium gift wrapping', 'Personalized greeting card', 'Delivery photo proof'], requiresArtist: false, popular: false },
-    { id: 2, slug: 'vip-surprise', name: 'VIP Surprise', tier: 'vip', tagline: 'A memorable moment with an Ethiopian artist.', description: 'A memorable surprise with an Ethiopian artist.', priceEtb: 2500, priceUsd: 45, includedServices: ['Luxury gift presentation', 'Personal artist greeting', 'Live song or message', 'Photo and video proof'], requiresArtist: true, popular: true },
-    { id: 3, slug: 'vvip-surprise', name: 'VVIP Surprise', tier: 'vvip', tagline: 'An exclusive celebration, directed around them.', description: 'An exclusive celebration for an unforgettable experience.', priceEtb: 7500, priceUsd: 135, includedServices: ['Dedicated event coordinator', 'Full artist appearance', 'Custom venue decoration', 'Premium photo and film coverage'], requiresArtist: true, popular: false },
+    { id: 1, slug: 'standard-surprise', name: 'Standard Surprise', type: 'service_tier', tier: 'standard', tagline: 'Beautifully simple. Thoughtfully delivered.', description: 'A simple and affordable way to make someone feel special.', priceEtb: 500, priceUsd: 9, occasionServices: ['Delivery person only', 'Premium gift packaging', 'Handwritten letter', 'Delivery photo proof'], popular: false },
+    { id: 2, slug: 'vip-surprise', name: 'VIP Surprise', type: 'service_tier', tier: 'vip', tagline: 'A memorable moment with an Ethiopian artist.', description: 'A memorable surprise with an Ethiopian artist.', priceEtb: 2500, priceUsd: 45, occasionServices: ['Celebrity greeting or performance', 'Luxury gift packaging', 'Handwritten letter', 'Photo and video capture'], popular: true },
+    { id: 3, slug: 'vvip-surprise', name: 'VVIP Surprise', type: 'service_tier', tier: 'vvip', tagline: 'An exclusive celebration, directed around them.', description: 'An exclusive celebration for an unforgettable experience.', priceEtb: 7500, priceUsd: 135, occasionServices: ['Dedicated event coordinator', 'Full celebrity appearance', 'Custom packaging and decoration', 'Premium photo and film coverage'], popular: false },
 ];
 
-export const demoAddons: Addon[] = [
-    { id: 1, name: 'Handwritten Greeting Card', description: 'A personal note, carefully handwritten and presented.', priceEtb: 150, priceUsd: 3, applicableTiers: ['standard', 'vip', 'vvip'] },
-    { id: 2, name: 'Reaction Photo & Video', description: 'Capture and share the recipient’s genuine reaction.', priceEtb: 300, priceUsd: 6, applicableTiers: ['standard', 'vip', 'vvip'] },
-    { id: 3, name: 'Celebration Decoration', description: 'Balloons, fresh flowers, and elegant event styling.', priceEtb: 800, priceUsd: 15, applicableTiers: ['vip', 'vvip'] },
-    { id: 4, name: 'Premium Chocolate Box', description: 'An extra box of assorted fine chocolates.', priceEtb: 450, priceUsd: 8, applicableTiers: ['standard', 'vip', 'vvip'] },
+/** Complete starter bundles for the four general occasions in the preview catalog. */
+export const demoGeneralPackages: SurprisePackage[] = [
+    {
+        id: 11, slug: 'wedding-elegance-bundle', name: 'Wedding Elegance Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'Timeless flowers and a keepsake for the couple.', description: 'A curated bouquet and leather keepsake, with configurable roses available as an extra.',
+        priceEtb: 1200, priceUsd: 22, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 1101, productId: 2, quantity: 1, options: {} },
+            { id: 1102, productId: 8, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 12, slug: 'holiday-sharing-bundle', name: 'Holiday Sharing Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'Simple gifts for sharing the moment.', description: 'Chocolates and a cuddly keepsake, with additional holiday gifts available separately.',
+        priceEtb: 600, priceUsd: 11, occasionServices: [], popular: false,
+        includedItems: [
+            { id: 1103, productId: 4, quantity: 1, options: {} },
+            { id: 1104, productId: 6, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 13, slug: 'birthday-celebration-bundle', name: 'Birthday Celebration Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'A cake and keepsake ready for their day.', description: 'A one-kilogram vanilla berry cake and teddy bear, with chocolates and headphones available as extras.',
+        priceEtb: 800, priceUsd: 14, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 1105, productId: 3, quantity: 1, options: { 201: 2011, 202: 2021 } },
+            { id: 1106, productId: 6, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 14, slug: 'anniversary-romance-bundle', name: 'Anniversary Romance Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'Classic romance with a personal fragrance.', description: 'A twelve-rose gift box in classic packaging and a luxury perfume set, with more romantic gifts available separately.',
+        priceEtb: 1000, priceUsd: 18, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 1107, productId: 1, quantity: 1, options: { 101: 1011, 102: 1021 } },
+            { id: 1108, productId: 5, quantity: 1, options: {} },
+        ],
+    },
 ];
 
-const dateAfter = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const dateAfter = (days: number) => storeDateInput(new Date(Date.now() + days * 86400000));
 
 export const demoArtists: Artist[] = [
-    { id: 1, slug: 'teddy-afa', name: 'Teddy Afa', stageName: 'Teddy Afa', role: 'musician', bio: 'Teddy creates warm, unforgettable musical moments with a distinctly Ethiopian spirit. From an intimate birthday song to a full event appearance, every performance is shaped around your person and their story.', avatar: '/images/ethiopian-artist.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 3500, feeUsd: 63, services: ['Live Song Performance', 'Personal Greeting & Gift Handover', 'Full Event Appearance'], available: true, featured: true, unavailableDates: [dateAfter(3)] },
-    { id: 2, slug: 'lily-mehret', name: 'Lily Mehret', stageName: 'Lily', role: 'musician', bio: 'Lily brings soulful vocals and genuine warmth to birthdays, anniversaries, and family celebrations. Her personalized greetings make distance feel a little smaller.', avatar: '/images/artist-lily.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 3000, feeUsd: 54, services: ['Live Song Performance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(6)] },
-    { id: 3, slug: 'dawit-bekele', name: 'Dawit Bekele', stageName: 'Dawit B.', role: 'comedian', bio: 'Dawit combines quick wit, heartfelt storytelling, and personalized comedy to turn an ordinary gift handover into a story they will retell for years.', avatar: '/images/artist-dawit.jpg', previewVideoUrl: '/media/artist-intro.mp4', feeEtb: 2500, feeUsd: 45, services: ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(8)] },
+    { id: 1, slug: 'teddy-afa', name: 'Teddy Afa', stageName: 'Teddy Afa', role: 'musician', bio: 'Teddy creates warm, unforgettable musical moments with a distinctly Ethiopian spirit. From an intimate birthday song to a full event appearance, every performance is shaped around your person and their story.', avatar: '/images/ethiopian-artist.jpg', previewVideoUrl: null, feeEtb: 3500, feeUsd: 63, services: ['Live Song Performance', 'Personal Greeting & Gift Handover', 'Full Event Appearance'], available: true, featured: true, unavailableDates: [dateAfter(3)] },
+    { id: 2, slug: 'lily-mehret', name: 'Lily Mehret', stageName: 'Lily', role: 'musician', bio: 'Lily brings soulful vocals and genuine warmth to birthdays, anniversaries, and family celebrations. Her personalized greetings make distance feel a little smaller.', avatar: '/images/artist-lily.jpg', previewVideoUrl: null, feeEtb: 3000, feeUsd: 54, services: ['Live Song Performance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(6)] },
+    { id: 3, slug: 'dawit-bekele', name: 'Dawit Bekele', stageName: 'Dawit B.', role: 'comedian', bio: 'Dawit combines quick wit, heartfelt storytelling, and personalized comedy to turn an ordinary gift handover into a story they will retell for years.', avatar: '/images/artist-dawit.jpg', previewVideoUrl: null, feeEtb: 2500, feeUsd: 45, services: ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(8)] },
 ];
 
 export const demoOccasions: Occasion[] = [
     {
         id: 1, name: 'Wedding', slug: 'wedding', image: '/images/hero-surprise.jpg', featured: true, sortOrder: 1,
-        description: 'Elegant gifts, coordinated packages, and personal artist moments for the couple and their families.',
-        packageCount: 2, startingPriceEtb: 2500, startingPriceUsd: 45,
-        productIds: [1, 2, 8], packageIds: [2, 3], addonIds: [1, 2, 3], artistIds: [1, 2],
+        description: 'Elegant gifts, coordinated bundles, and personal artist moments for the couple and their families.',
+        packageCount: 1, startingPriceEtb: 1200, startingPriceUsd: 22,
+        productIds: [1, 2, 8], packageIds: [11], artistIds: [1, 2],
     },
     {
         id: 2, name: 'Holiday', slug: 'holiday', image: '/images/chocolate-gift-box.jpg', featured: true, sortOrder: 2,
-        description: 'Warm, ready-to-share gifts and simpler celebration options for holidays and family gatherings.',
-        packageCount: 2, startingPriceEtb: 500, startingPriceUsd: 9,
-        productIds: [4, 6, 7, 5], packageIds: [1, 2], addonIds: [1, 2, 4], artistIds: [3, 2],
+        description: 'Warm, ready-to-share gifts and simpler celebration bundles for holidays and family gatherings.',
+        packageCount: 1, startingPriceEtb: 600, startingPriceUsd: 11,
+        productIds: [4, 6, 7, 5], packageIds: [12], artistIds: [3, 2],
     },
     {
         id: 3, name: 'Birthday', slug: 'birthday', image: '/images/birthday-cake.jpg', featured: true, sortOrder: 3,
-        description: 'Cakes, keepsakes, and artist-assisted surprises for birthdays at every age.',
-        packageCount: 3, startingPriceEtb: 500, startingPriceUsd: 9,
-        productIds: [3, 6, 4, 7], packageIds: [1, 2, 3], addonIds: [1, 2, 3, 4], artistIds: [1, 2, 3],
+        description: 'Cakes, keepsakes, and artist-assisted surprise bundles for birthdays at every age.',
+        packageCount: 1, startingPriceEtb: 800, startingPriceUsd: 14,
+        productIds: [3, 6, 4, 7], packageIds: [13], artistIds: [1, 2, 3],
     },
     {
         id: 4, name: 'Anniversary', slug: 'anniversary', image: '/images/red-rose-bouquet.jpg', featured: true, sortOrder: 4,
-        description: 'Romantic flowers, thoughtful keepsakes, and intimate performances for your shared story.',
-        packageCount: 2, startingPriceEtb: 2500, startingPriceUsd: 45,
-        productIds: [1, 2, 5, 8], packageIds: [2, 3], addonIds: [1, 2, 3], artistIds: [1, 2],
+        description: 'Romantic flowers, thoughtful keepsake bundles, and intimate performances for your shared story.',
+        packageCount: 1, startingPriceEtb: 1000, startingPriceUsd: 18,
+        productIds: [1, 2, 5, 8], packageIds: [14], artistIds: [1, 2],
+    },
+];
+
+// Preview-only holiday examples. Production records are managed in Filament;
+// these samples make the occasion-bundle flow reviewable without a PHP server.
+export const demoHolidayCategories: Category[] = [
+    { id: 101, name: 'Holiday Food & Family Gifts', slug: 'holiday-food-family', image: '/images/holiday-sheep.jpg', description: 'Shared holiday food and family gifts.' },
+    { id: 102, name: 'Beverages', slug: 'beverages', image: '/images/holiday-beverage.jpg', description: 'Drinks for celebrating together.' },
+];
+
+const holidayCakeOptions = [{ id: 901, name: 'Cake Size', required: true, options: [
+    { id: 9011, label: '1 KG', extraPriceEtb: 0, extraPriceUsd: 0 },
+    { id: 9012, label: '2 KG', extraPriceEtb: 850, extraPriceUsd: 15 },
+] }];
+
+const holidayProduct = (value: Parameters<typeof product>[0]): Product => product({
+    sku: `KG-HOL-${String(value.id - 100).padStart(3, '0')}`,
+    rating: 0,
+    reviews: 0,
+    description: value.description ?? value.shortDescription,
+    ...value,
+});
+
+export const demoHolidayProducts: Product[] = [
+    holidayProduct({ id: 101, slug: 'holiday-sheep', name: 'Holiday Sheep', category: 'Holiday Food & Family Gifts', categorySlug: 'holiday-food-family', priceEtb: 6500, priceUsd: 120, image: '/images/holiday-sheep.jpg', shortDescription: 'A carefully selected sheep for a shared holiday meal.', featured: false, occasions: ['Gena', 'Holiday'] }),
+    holidayProduct({ id: 102, slug: 'holiday-hen', name: 'Holiday Hen', category: 'Holiday Food & Family Gifts', categorySlug: 'holiday-food-family', priceEtb: 1800, priceUsd: 32, image: '/images/holiday-hen.jpg', shortDescription: 'A farm-fresh hen for the family celebration.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
+    holidayProduct({ id: 103, slug: 'farm-eggs-30', name: 'Farm Eggs (30)', category: 'Holiday Food & Family Gifts', categorySlug: 'holiday-food-family', priceEtb: 900, priceUsd: 16, image: '/images/holiday-eggs.jpg', shortDescription: 'Thirty fresh farm eggs, packed for safe delivery.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
+    holidayProduct({ id: 104, slug: 'cooking-oil-5-litres', name: 'Cooking Oil (5 Litres)', category: 'Holiday Food & Family Gifts', categorySlug: 'holiday-food-family', priceEtb: 2400, priceUsd: 43, image: '/images/holiday-oil.jpg', shortDescription: 'One five-litre bottle of cooking oil for holiday cooking.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
+    holidayProduct({ id: 105, slug: 'holiday-celebration-cake', name: 'Holiday Celebration Cake', category: 'Cakes & Bakery', categorySlug: 'cakes-bakery', priceEtb: 1950, priceUsd: 34, image: '/images/birthday-cake.jpg', shortDescription: 'A celebration cake with a choice of one or two kilograms.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'], attributes: holidayCakeOptions }),
+    holidayProduct({ id: 106, slug: 'assorted-holiday-sweets', name: 'Assorted Holiday Sweets', category: 'Chocolates & Sweets', categorySlug: 'chocolates-sweets', priceEtb: 750, priceUsd: 14, image: '/images/chocolate-gift-box.jpg', shortDescription: 'A shareable box of sweets for guests and family.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
+    holidayProduct({ id: 107, slug: 'celebration-beverage', name: 'Celebration Beverage', category: 'Beverages', categorySlug: 'beverages', priceEtb: 600, priceUsd: 11, image: '/images/holiday-beverage.jpg', shortDescription: 'A chilled beverage to add to the holiday table.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
+];
+
+export const demoHolidayPackages: SurprisePackage[] = [
+    {
+        id: 201, slug: 'gena-basic-bundle', name: 'Gena / Christmas Basic Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'Simple holiday favorites for sharing.', description: 'Farm eggs, assorted sweets, and a chilled beverage for a simple Gena gathering.',
+        priceEtb: 500, priceUsd: 9, occasionServices: [], popular: false,
+        includedItems: [
+            { id: 2001, productId: 103, quantity: 1, options: {} },
+            { id: 2002, productId: 106, quantity: 1, options: {} },
+            { id: 2003, productId: 107, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 202, slug: 'gena-gold-bundle', name: 'Gena / Christmas Gold Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'A shared Ethiopian Christmas table, coordinated for you.', description: 'Preselected family foods and a one-kilogram cake, with room for extra sweets and drinks.',
+        priceEtb: 1000, priceUsd: 18, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 2004, productId: 101, quantity: 1, options: {} },
+            { id: 2005, productId: 102, quantity: 1, options: {} },
+            { id: 2006, productId: 103, quantity: 1, options: {} },
+            { id: 2007, productId: 104, quantity: 1, options: {} },
+            { id: 2008, productId: 105, quantity: 1, options: { 901: 9011 } },
+        ],
+    },
+    {
+        id: 203, slug: 'gena-platinum-bundle', name: 'Gena / Christmas Platinum Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'A generous Gena table with every family favorite.', description: 'Family foods, extra eggs, a two-kilogram cake, sweets, and a beverage for a larger celebration.',
+        priceEtb: 2000, priceUsd: 36, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 2009, productId: 101, quantity: 1, options: {} },
+            { id: 2010, productId: 102, quantity: 1, options: {} },
+            { id: 2011, productId: 103, quantity: 2, options: {} },
+            { id: 2012, productId: 104, quantity: 1, options: {} },
+            { id: 2013, productId: 105, quantity: 1, options: { 901: 9012 } },
+            { id: 2014, productId: 106, quantity: 1, options: {} },
+            { id: 2015, productId: 107, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 204, slug: 'eid-al-fitr-basic-bundle', name: 'Eid al-Fitr Basic Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'Eid essentials with a cake and chilled drinks.', description: 'Farm eggs, a one-kilogram celebration cake, and a beverage for an intimate Eid gathering.',
+        priceEtb: 500, priceUsd: 9, occasionServices: [], popular: false,
+        includedItems: [
+            { id: 2016, productId: 103, quantity: 1, options: {} },
+            { id: 2017, productId: 105, quantity: 1, options: { 901: 9011 } },
+            { id: 2018, productId: 107, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 205, slug: 'eid-al-fitr-gold-bundle', name: 'Eid al-Fitr Gold Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'A generous Eid table with family favorites.', description: 'Family food, a two-kilogram cake, sweets, and a beverage, with additional gifts welcome.',
+        priceEtb: 1200, priceUsd: 22, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 2019, productId: 102, quantity: 1, options: {} },
+            { id: 2020, productId: 103, quantity: 2, options: {} },
+            { id: 2021, productId: 104, quantity: 1, options: {} },
+            { id: 2022, productId: 105, quantity: 1, options: { 901: 9012 } },
+            { id: 2023, productId: 106, quantity: 1, options: {} },
+            { id: 2024, productId: 107, quantity: 1, options: {} },
+        ],
+    },
+    {
+        id: 206, slug: 'eid-al-fitr-platinum-bundle', name: 'Eid al-Fitr Platinum Bundle', type: 'gift_bundle', tier: null,
+        tagline: 'An abundant Eid table with chocolate gifts.', description: 'Family food, extra eggs, a two-kilogram cake, sweets, a beverage, and a premium chocolate gift box.',
+        priceEtb: 2000, priceUsd: 36, occasionServices: [], popular: true,
+        includedItems: [
+            { id: 2025, productId: 102, quantity: 1, options: {} },
+            { id: 2026, productId: 103, quantity: 2, options: {} },
+            { id: 2027, productId: 104, quantity: 1, options: {} },
+            { id: 2028, productId: 105, quantity: 1, options: { 901: 9012 } },
+            { id: 2029, productId: 106, quantity: 1, options: {} },
+            { id: 2030, productId: 107, quantity: 1, options: {} },
+            { id: 2031, productId: 4, quantity: 1, options: {} },
+        ],
+    },
+];
+
+export const demoHolidayOccasions: Occasion[] = [
+    {
+        id: 101, name: 'Gena / Christmas', slug: 'gena', image: '/images/gena-poster.jpg', video: '/media/kima-hero.mp4', featured: true, sortOrder: 5,
+        description: 'An Orthodox Christmas collection with family foods, cake, and three configurable holiday gift bundles.',
+        packageCount: 3, startingPriceEtb: 500, startingPriceUsd: 9,
+        productIds: [101, 102, 103, 104, 105, 106, 107, 3, 4], packageIds: [201, 202, 203], artistIds: [1, 2, 3],
+    },
+    {
+        id: 102, name: 'Eid al-Fitr', slug: 'eid-al-fitr', image: '/images/eid-poster.jpg', video: '/media/kima-hero.mp4', featured: true, sortOrder: 6,
+        description: 'A Muslim holiday collection with shared food, sweets, beverages, and three configurable family gift bundles.',
+        packageCount: 3, startingPriceEtb: 500, startingPriceUsd: 9,
+        productIds: [102, 103, 104, 105, 106, 107, 4], packageIds: [204, 205, 206], artistIds: [1, 2, 3],
     },
 ];
 

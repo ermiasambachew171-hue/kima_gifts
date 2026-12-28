@@ -5,7 +5,6 @@ namespace Database\Seeders;
 use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Occasion;
-use App\Models\PackageAddon;
 use App\Models\Product;
 use App\Models\SurprisePackage;
 use App\Models\TestimonialShowcase;
@@ -18,7 +17,6 @@ class AmharicTranslationSeeder extends Seeder
     {
         $this->seedCategories();
         $this->seedPackages();
-        $this->seedAddons();
         $this->seedProducts();
         $this->seedArtists();
         $this->seedOccasions();
@@ -52,19 +50,43 @@ class AmharicTranslationSeeder extends Seeder
                 'name_am' => 'መደበኛ የድንገተኛ ደስታ ጥቅል',
                 'tagline_am' => 'በውበት ቀላል። በታሳቢነት የሚደርስ።',
                 'description_am' => 'ቀላል እና ተመጣጣኝ የሆነ የድንገተኛ ደስታ አማራጭ።',
-                'services' => ['Premium gift wrapping', 'Personalized greeting card', 'Delivery photo proof'],
+                'services' => ['Delivery person only', 'Premium gift packaging', 'Handwritten letter', 'Delivery photo proof'],
             ],
             'vip-surprise' => [
                 'name_am' => 'ቪአይፒ የድንገተኛ ደስታ ጥቅል',
                 'tagline_am' => 'ከኢትዮጵያዊ አርቲስት ጋር የማይረሳ ቅጽበት።',
                 'description_am' => 'ከኢትዮጵያዊ አርቲስት ጋር የሚዘጋጅ የማይረሳ የድንገተኛ ደስታ ቅጽበት።',
-                'services' => ['Luxury gift presentation', 'Personal artist greeting', 'Live song or message', 'Photo and video proof'],
+                'services' => ['Celebrity greeting or performance', 'Luxury gift packaging', 'Handwritten letter', 'Photo and video capture'],
             ],
             'vvip-surprise' => [
                 'name_am' => 'ቪቪአይፒ የድንገተኛ ደስታ ጥቅል',
                 'tagline_am' => 'ስለእርሳቸው የተዘጋጀ ልዩ ክብረ በዓል።',
                 'description_am' => 'ክብረ በዓሉን በእርሳቸው ፍላጎት የተዘጋጀ ልዩ እና አጠቃላይ ልምድ።',
-                'services' => ['Dedicated event coordinator', 'Full artist appearance', 'Custom venue decoration', 'Premium photo and film coverage'],
+                'services' => ['Dedicated event coordinator', 'Full celebrity appearance', 'Custom packaging and decoration', 'Premium photo and film coverage'],
+            ],
+            'wedding-elegance-bundle' => [
+                'name_am' => 'የሰርግ ውበት ጥቅል',
+                'tagline_am' => 'ለሙሽራው ዘላቂ አበቦች እና ማስታወሻ።',
+                'description_am' => 'የተመረጠ የአበባ ጥንብ እና የቆዳ ማስታወሻ፣ የሚዋቀሩ ሮዝዎች እንደ ተጨማሪ።',
+                'services' => [],
+            ],
+            'holiday-sharing-bundle' => [
+                'name_am' => 'የበዓል ማካፈያ ጥቅል',
+                'tagline_am' => 'ቅጽበቱን ለማካፈል ቀላል ስጦታዎች።',
+                'description_am' => 'ቾኮሌቶች እና ለማቋቋዝ የሚያምር ድብ፣ ተጨማሪ የበዓል ስጦታዎች የተለዩ።',
+                'services' => [],
+            ],
+            'birthday-celebration-bundle' => [
+                'name_am' => 'የልደት ክብረ በዓል ጥቅል',
+                'tagline_am' => 'ለልደት ቀንዋ ዝግጁ ኬክ እና ማስታወሻ።',
+                'description_am' => 'የአንድ ኪሎ ግራም ቫኒላ እና በሪ ኬክ እና ቴዲ ድብ፣ ቾኮሌቶች እና ጆሮ ማዳመጫዎች እንደ ተጨማሪ።',
+                'services' => [],
+            ],
+            'anniversary-romance-bundle' => [
+                'name_am' => 'የበዓለ ሲመት ፍቅር ጥቅል',
+                'tagline_am' => 'ክላሲክ ፍቅር ከግል ሽቶ ጋር።',
+                'description_am' => 'በክላሲክ ማሸጊያ የአስራ ሁለት ሮዝ ስጦታ ሳጥን እና የቅንጦት ሽቶ ስብስብ፣ ተጨማሪ የፍቅር ስጦታዎች ጋር።',
+                'services' => [],
             ],
         ];
 
@@ -74,30 +96,13 @@ class AmharicTranslationSeeder extends Seeder
                 continue;
             }
 
-            $canonicalServices = $package->included_services ?? [];
+            $canonicalOccasionServices = $package->occasion_services ?? [];
             $this->fillBlank($package, [
                 'name_am' => $translation['name_am'],
                 'tagline_am' => $translation['tagline_am'],
                 'description_am' => $translation['description_am'],
-                'included_services_am' => $this->onlyCanonical($services, $canonicalServices),
+                'occasion_services_am' => $this->onlyCanonical($services, $canonicalOccasionServices),
             ]);
-        }
-    }
-
-    private function seedAddons(): void
-    {
-        $translations = [
-            'Handwritten Greeting Card' => ['በእጅ የተጻፈ የእንኳን ደስ ያለዎት ካርድ', 'ግላዊ መልዕክት፣ በጥንቃቄ በእጅ ተጽፎ የቀረበ።'],
-            'Reaction Photo & Video' => ['የምላሽ ፎቶ እና ቪዲዮ', 'የተቀባዩን ትክክለኛ ምላሽ ቀርፀን እናካፍላለን።'],
-            'Celebration Decoration' => ['የክብረ በዓል ማስዋብ', 'ቡሉንዎች፣ ትኩስ አበቦች እና ውብ የዝግጅት ማስዋብ።'],
-            'Premium Chocolate Box' => ['ፕሪሚየም የቾኮሌት ሳጥን', 'ተጨማሪ የታሸገ ጥራት ያላቸው ቾኮሌቶች ሳጥን።'],
-        ];
-
-        foreach ($translations as $name => [$nameAm, $descriptionAm]) {
-            $addon = PackageAddon::query()->where('name', $name)->first();
-            if ($addon) {
-                $this->fillBlank($addon, ['name_am' => $nameAm, 'description_am' => $descriptionAm]);
-            }
         }
     }
 
@@ -258,7 +263,15 @@ class AmharicTranslationSeeder extends Seeder
     {
         return [
             'Premium gift wrapping' => 'ፕሪሚየም ስጦታ ማሸጊያ',
+            'Premium gift packaging' => 'ፕሪሚየም ስጦታ ማሸጊያ',
+            'Luxury gift packaging' => 'የቅንጦት ስጦታ ማሸጊያ',
             'Personalized greeting card' => 'ግላዊ የተላበሰ የእንኳን ደስ ያለዎት ካርድ',
+            'Handwritten letter' => 'በእጅ የተጻፈ ደብዳቤ',
+            'Delivery person only' => 'ከአርቲስት ውጪ፣ በአደራረስ ሰራተኛ ብቻ',
+            'Celebrity greeting or performance' => 'የታዋቂ ሰው ሰላምታ ወይም ትዕይንት',
+            'Photo and video capture' => 'የፎቶ እና የቪዲዮ ቀረፃ',
+            'Full celebrity appearance' => 'የታዋቂ ሰው ሙሉ ተሳትፎ',
+            'Custom packaging and decoration' => 'ብጁ ማሸጊያ እና ማስዋብ',
             'Delivery photo proof' => 'የመስጠት ፎቶ ማረጋገጫ',
             'Luxury gift presentation' => 'የቅንጦት ስጦታ አቀራረብ',
             'Personal artist greeting' => 'የአርቲስት ግላዊ ሰላምታ',

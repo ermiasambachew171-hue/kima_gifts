@@ -2,30 +2,43 @@ import { previewMode } from '@/Lib/environment';
 import { t } from '@/Lib/i18n';
 import { sharedPageProps } from '@/Lib/page';
 import { locale } from '@/Stores/useLocale';
-import { demoAddons, demoArtists, demoCategories, demoMoments, demoOccasions, demoPackages, demoProducts } from '@/Data/demo';
 import {
-    demoAddonTranslations, demoArtistTranslations, demoCategoryTranslations, demoMomentTranslations,
+    demoArtists, demoCategories, demoGeneralPackages, demoHolidayCategories, demoHolidayOccasions,
+    demoHolidayPackages, demoHolidayProducts, demoMoments, demoOccasions, demoPackages, demoProducts,
+} from '@/Data/demo';
+import {
+    demoArtistTranslations, demoCategoryTranslations, demoMomentTranslations,
     demoOccasionTranslations, demoPackageTranslations, demoProductTranslations,
 } from '@/Data/demoTranslations';
 import type {
-    Addon, Artist, Category, ContentTranslation, Locale, Moment, Occasion, Product, ProofMedia,
+    Artist, Category, ContentTranslation, Locale, Moment, Occasion, Product, ProofMedia,
     SurprisePackage, TranslatableContent,
 } from '@/Types';
 
+interface StorefrontCatalog {
+    categories?: Category[];
+    occasions?: Occasion[];
+    products?: Product[];
+    packages?: SurprisePackage[];
+    artists?: Artist[];
+}
+
 interface PageProps {
+    storefrontCatalog?: StorefrontCatalog;
     locale?: Locale;
     currency?: 'ETB' | 'USD';
     auth?: { user?: { id: number; name: string; email: string; phone?: string | null; country?: string | null } | null };
     paymentMode?: 'chapa' | 'demo';
     demoOrder?: {
         id: number; orderNumber: string; paymentStatus: string; statusLabel: string; currency: 'ETB' | 'USD';
-        subtotal: number; packageFee: number; artistFee: number; addonsFee: number; deliveryFee: number; total: number;
+        occasion?: { name: string; translations?: { am?: { name?: string } } } | null;
+        subtotal: number; packageFee: number; serviceFee: number; artistFee: number; deliveryFee: number; total: number;
         items: Array<{
             name: string; quantity: number; total: number; options: string[];
             translations?: { am?: { name?: string; options?: Record<string, string> } };
         }>;
-        package?: { name: string; total: number; translations?: { am?: { name?: string } } } | null;
-        addons: Array<{ name: string; total: number; translations?: { am?: { name?: string } } }>;
+        giftBundle?: { name: string; total: number; translations?: { am?: { name?: string } } } | null;
+        serviceTier?: { name: string; total: number; translations?: { am?: { name?: string } } } | null;
         artist?: {
             name: string; service?: string | null; total: number;
             translations?: { am?: { name?: string; service?: string } };
@@ -37,25 +50,27 @@ interface PageProps {
     products?: Product[];
     product?: Product;
     packages?: SurprisePackage[];
-    addons?: Addon[];
     artists?: Artist[];
     artist?: Artist;
     moments?: Moment[];
     customer?: { name: string; email: string; phone?: string | null; country?: string | null };
     dashboardOrders?: Array<{
-        number: string; date: string; recipient: string; package: string; status: string; statusKey?: string;
+        number: string; date: string; recipient: string;
+        occasion: string; giftBundle: string; serviceTier: string; artistName?: string | null;
+        status: string; statusKey?: string;
         stage: number; total: number; currency: 'ETB' | 'USD'; image: string;
-        translations?: { am?: { package?: string } };
+        translations?: { am?: { occasion?: string; giftBundle?: string; serviceTier?: string; artistName?: string } };
     }>;
     recipients?: Array<{ id: number; name: string; phone: string; city: string; subCity?: string; relation?: string; landmark?: string | null; address?: string | null }>;
     trackingOrder?: {
         orderNumber: string; status: string; statusLabel: string; paymentStatus: string; currency: 'ETB' | 'USD'; total: number;
         recipientName: string; deliveryCity: string; subCity: string; address?: string | null; landmark?: string | null;
-        deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null; package?: string | null;
+        deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null;
+        occasion?: string | null; giftBundle?: string | null; serviceTier?: string | null;
         artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: ProofMedia[];
         paymentMode?: 'chapa' | 'demo' | 'manual';
         history: Array<{ status: string; label: string; note?: string | null; createdAt?: string | null }>;
-        translations?: { am?: { package?: string; artistName?: string; artistService?: string } };
+        translations?: { am?: { occasion?: string; giftBundle?: string; serviceTier?: string; artistName?: string; artistService?: string } };
     };
     errors?: Record<string, string[]>;
     flash?: { success?: string | null; error?: string | null; clear_cart?: boolean };
@@ -67,6 +82,24 @@ type TranslationMap = Record<string, unknown>;
 export function pageProps(): PageProps {
     if (previewMode) return {};
     return sharedPageProps as PageProps;
+}
+
+/** Resolve against the complete active server catalog, not a page's visible subset. */
+function globalRecords<T>(key: keyof StorefrontCatalog, pageRecords: T[] | undefined): T[] {
+    const records = pageProps().storefrontCatalog?.[key];
+    return (Array.isArray(records) ? records : pageRecords ?? []) as T[];
+}
+
+function allPreviewProducts(): Product[] {
+    return [...demoProducts, ...demoHolidayProducts];
+}
+
+function allPreviewPackages(): SurprisePackage[] {
+    return [...demoPackages, ...demoGeneralPackages, ...demoHolidayPackages];
+}
+
+function allPreviewOccasions(): Occasion[] {
+    return [...demoOccasions, ...demoHolidayOccasions];
 }
 
 function isMap(value: unknown): value is TranslationMap {
@@ -140,8 +173,8 @@ export function artistServiceOptions(artist: Artist): Array<{ label: string; val
     return artist.services.map((service) => ({ label: artistServiceLabel(artist, service), value: service }));
 }
 
-export function packageServiceLabel(item: SurprisePackage, service: string): string {
-    return listLabel(item, 'includedServices', service, previewMode ? demoPackageTranslations[item.id] : undefined);
+export function occasionPackageServiceLabel(item: SurprisePackage, service: string): string {
+    return listLabel(item, 'occasionServices', service, previewMode ? demoPackageTranslations[item.id] : undefined);
 }
 
 export function productOccasionLabel(product: Product, occasion: string): string {
@@ -150,7 +183,7 @@ export function productOccasionLabel(product: Product, occasion: string): string
 
 export function occasionLabel(occasion: string): string {
     if (locale.value === 'am') {
-        const product = products().find((item) => item.occasions.includes(occasion));
+        const product = allProducts().find((item) => item.occasions.includes(occasion));
         if (product) return productOccasionLabel(product, occasion);
     }
     return t(occasion);
@@ -164,11 +197,20 @@ export function productSearchText(product: Product): string {
 // Demo records are isolated to the explicit Vite preview. A missing Laravel
 // prop must never silently substitute sample products, prices, or testimonials.
 export function categories(): Category[] {
-    return localizedRecords(previewMode ? demoCategories : pageProps().categories ?? [], demoCategoryTranslations);
+    return localizedRecords(previewMode ? demoCategories : globalRecords('categories', pageProps().categories), demoCategoryTranslations);
+}
+
+/** Homepage navigation includes preview holiday examples without changing the base demo catalog assertions. */
+export function allCategories(): Category[] {
+    return localizedRecords(previewMode ? [...demoCategories, ...demoHolidayCategories] : globalRecords('categories', pageProps().categories), demoCategoryTranslations);
 }
 
 export function occasionCollections(): Occasion[] {
-    return localizedRecords(previewMode ? demoOccasions : pageProps().occasions ?? [], demoOccasionTranslations);
+    return localizedRecords(previewMode ? demoOccasions : globalRecords('occasions', pageProps().occasions), demoOccasionTranslations);
+}
+
+export function allOccasionCollections(): Occasion[] {
+    return localizedRecords(previewMode ? allPreviewOccasions() : globalRecords('occasions', pageProps().occasions), demoOccasionTranslations);
 }
 
 export function currentOccasion(): Occasion | undefined {
@@ -177,20 +219,29 @@ export function currentOccasion(): Occasion | undefined {
         return occasion ? localizedRecord(occasion) : undefined;
     }
     const slug = window.location.pathname.split('/').filter(Boolean).pop();
-    return localizedRecords(demoOccasions, demoOccasionTranslations).find((occasion) => occasion.slug === slug);
+    return localizedRecords(allPreviewOccasions(), demoOccasionTranslations).find((occasion) => occasion.slug === slug);
 }
 
 export function products(): Product[] {
-    return localizedRecords(previewMode ? demoProducts : pageProps().products ?? [], demoProductTranslations);
+    return localizedRecords(previewMode ? demoProducts : globalRecords('products', pageProps().products), demoProductTranslations);
+}
+
+export function allProducts(): Product[] {
+    return localizedRecords(previewMode ? allPreviewProducts() : globalRecords('products', pageProps().products), demoProductTranslations);
+}
+
+/** Find a persisted line only in the current canonical server/demo catalog. */
+export function canonicalCatalogProduct(product: Product): Product | undefined {
+    const props = pageProps();
+    const records = previewMode
+        ? allPreviewProducts()
+        : [...globalRecords('products', props.products), ...(props.product ? [props.product] : [])];
+    return records.find((item) => item.id === product.id);
 }
 
 /** Return the unlocalized server/demo record for canonical cart and payload data. */
 export function canonicalProduct(product: Product): Product {
-    const props = pageProps();
-    const records = previewMode
-        ? demoProducts
-        : [...(props.products ?? []), ...(props.product ? [props.product] : [])];
-    const canonical = records.find((item) => item.id === product.id);
+    const canonical = canonicalCatalogProduct(product);
     // Inventory belongs to the runtime product, not its translated display
     // copy. Keep stock overrides (including stock checks in progress) intact.
     return canonical ? { ...canonical, stock: product.stock } : product;
@@ -205,33 +256,28 @@ export function localizedProduct(product: Product): Product {
 export function canonicalOccasionName(occasion: Occasion): string {
     const props = pageProps();
     const records = previewMode
-        ? demoOccasions
-        : [...(props.occasions ?? []), ...(props.occasion ? [props.occasion] : [])];
+        ? allPreviewOccasions()
+        : [...globalRecords('occasions', props.occasions), ...(props.occasion ? [props.occasion] : [])];
     return records.find((item) => item.id === occasion.id || item.slug === occasion.slug)?.name ?? occasion.name;
 }
 
 export function findProduct(slug?: string | null): Product | undefined {
     const raw = !previewMode ? pageProps().product : undefined;
     const current = raw ? localizedRecord(raw) : undefined;
-    const all = current ? [current] : products();
+    const all = current ? [current] : allProducts();
     return all.find((product) => product.slug === slug) ?? current ?? (previewMode ? all[0] : undefined);
 }
 
 export function packages(): SurprisePackage[] {
-    return localizedRecords(previewMode ? demoPackages : pageProps().packages ?? [], demoPackageTranslations);
+    return localizedRecords(previewMode ? demoPackages : globalRecords('packages', pageProps().packages), demoPackageTranslations);
 }
 
-export function addons(): Addon[] {
-    return localizedRecords(previewMode ? demoAddons : pageProps().addons ?? [], demoAddonTranslations);
-}
-
-export function canonicalAddon(addon: Addon): Addon {
-    const records = previewMode ? demoAddons : pageProps().addons ?? [];
-    return records.find((item) => item.id === addon.id) ?? addon;
+export function allPackages(): SurprisePackage[] {
+    return localizedRecords(previewMode ? allPreviewPackages() : globalRecords('packages', pageProps().packages), demoPackageTranslations);
 }
 
 export function artists(): Artist[] {
-    return localizedRecords(previewMode ? demoArtists : pageProps().artists ?? [], demoArtistTranslations);
+    return localizedRecords(previewMode ? demoArtists : globalRecords('artists', pageProps().artists), demoArtistTranslations);
 }
 
 export function findArtist(slug?: string | null): Artist | undefined {

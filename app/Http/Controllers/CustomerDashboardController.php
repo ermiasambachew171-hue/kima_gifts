@@ -17,7 +17,7 @@ class CustomerDashboardController extends Controller
     public function index(Request $request): Response
     {
         $user = $request->user();
-        $user->load(['orders.package', 'orders.artist', 'orders.items.product', 'savedRecipients']);
+        $user->load(['orders.occasion', 'orders.package', 'orders.servicePackage', 'orders.artist', 'orders.items.product', 'savedRecipients']);
 
         return Inertia::render('Dashboard', [
             'customer' => [
@@ -35,11 +35,17 @@ class CustomerDashboardController extends Controller
                     'number' => $order->order_number,
                     'date' => $order->created_at?->format('F j, Y'),
                     'recipient' => $order->recipient_name,
-                    'package' => $order->package?->name ?? 'Gift Order',
+                    'occasion' => $order->occasion?->name ?? '',
+                    'giftBundle' => $order->package?->name ?? '',
+                    'serviceTier' => $order->servicePackage?->name ?? '',
+                    'artistName' => $order->artist?->name,
                     'status' => $order->status->label(),
                     'statusKey' => $order->status->value,
                     'translations' => ['am' => array_filter([
-                        'package' => $order->package?->name_am,
+                        'occasion' => $order->occasion?->name_am,
+                        'giftBundle' => $order->package?->name_am,
+                        'serviceTier' => $order->servicePackage?->name_am,
+                        'artistName' => $order->artist?->name_am,
                     ], fn ($value): bool => filled($value))],
                     'stage' => $order->status === OrderStatus::Cancelled ? 0 : ($stage === false ? 0 : $stage),
                     'total' => (float) $order->total_amount,

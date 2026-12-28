@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SurprisePackage extends Model
@@ -13,9 +14,8 @@ class SurprisePackage extends Model
     protected function casts(): array
     {
         return [
-            'included_services' => 'array',
-            'included_services_am' => 'array',
-            'requires_artist' => 'boolean',
+            'occasion_services' => 'array',
+            'occasion_services_am' => 'array',
             'is_popular' => 'boolean',
             'is_active' => 'boolean',
             'price_etb' => 'decimal:2',
@@ -28,8 +28,39 @@ class SurprisePackage extends Model
         return $this->hasMany(Order::class);
     }
 
+    public function serviceOrders(): HasMany
+    {
+        return $this->hasMany(Order::class, 'service_package_id');
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(SurprisePackageItem::class);
+    }
+
+    public function occasions(): BelongsToMany
+    {
+        return $this->belongsToMany(Occasion::class, 'occasion_surprise_package')->orderBy('sort_order');
+    }
+
+    public function requiresArtist(): bool
+    {
+        return $this->package_type === 'service_tier'
+            && in_array($this->tier_level, ['vip', 'vvip'], true);
+    }
+
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('is_active', true);
+    }
+
+    public function scopeGiftBundles(Builder $query): Builder
+    {
+        return $query->where('package_type', 'gift_bundle');
+    }
+
+    public function scopeServiceTiers(Builder $query): Builder
+    {
+        return $query->where('package_type', 'service_tier');
     }
 }

@@ -12,30 +12,39 @@ vi.mock('@/Components/Layout/StoreLayout.vue', async () => {
     const { defineComponent, h } = await import('vue');
     return { default: defineComponent((_, { slots }) => () => h('main', slots.default?.())) };
 });
+
 import {
-    artistServiceLabel, artistServiceOptions, canonicalOccasionName, categories, localizedProduct, occasionCollections, packageServiceLabel, packages, productOccasionLabel,
-    products,
+    artistServiceLabel, artistServiceOptions, canonicalOccasionName, categories,
+    localizedProduct, occasionCollections, occasionPackageServiceLabel, packages,
+    productOccasionLabel, products,
 } from '../../resources/js/Lib/data';
 import { t } from '../../resources/js/Lib/i18n';
 import { serverMessage } from '../../resources/js/Lib/serverMessages';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { LOCALE_STORAGE_KEY, setLocale } from '../../resources/js/Stores/useLocale';
 import { useShop } from '../../resources/js/Stores/useShop';
-import { demoAddons, demoArtists, demoCategories, demoOccasions, demoPackages, demoProducts } from '../../resources/js/Data/demo';
+import { demoArtists, demoCategories, demoOccasions, demoPackages, demoProducts } from '../../resources/js/Data/demo';
 import Dashboard from '../../resources/js/Pages/Dashboard.vue';
 import DemoPayment from '../../resources/js/Pages/DemoPayment.vue';
 import TrackOrder from '../../resources/js/Pages/TrackOrder.vue';
+import { installCatalog, requiredOptions } from './helpers';
 
 beforeEach(() => {
     setLocale('en');
     localStorage.clear();
     sessionStorage.clear();
     setPageProps({});
+    const shop = useShop();
+    shop.clearCart();
+    shop.state.currency = 'ETB';
+    shop.state.cartOpen = false;
 });
 
 afterEach(() => {
     setLocale('en');
     setPageProps({});
+    document.body.innerHTML = '';
+    window.history.replaceState({}, '', '/');
 });
 
 describe('production storefront localization', () => {
@@ -55,7 +64,9 @@ describe('production storefront localization', () => {
         setPageProps({
             categories: [{ ...demoCategories[0]!, translations: { am: { name: 'አበቦች' } } }],
             products: [product],
-            packages: [{ ...demoPackages[0]!, translations: { am: { name: 'መደበኛ ጥቅል', includedServices: { 'Premium gift wrapping': 'ፕሪሚየም ማሸጊያ' } } } }],
+            packages: [{ ...demoPackages[0]!, translations: { am: {
+                name: 'መደበኛ ጥቅል', occasionServices: { 'Premium gift wrapping': 'ፕሪሚየም ማሸጊያ' },
+            } } }],
             artists: [artist],
             occasions: [{ ...demoOccasions[0]!, translations: { am: { name: 'ሰርግ' } } }],
         });
@@ -65,10 +76,10 @@ describe('production storefront localization', () => {
         expect(occasionCollections()[0]).toMatchObject({ name: 'ሰርግ', slug: 'wedding' });
         expect(packages()[0]).toMatchObject({
             name: 'መደበኛ ጥቅል', slug: 'standard-surprise', tier: 'standard',
-            includedServices: demoPackages[0]!.includedServices,
+            occasionServices: demoPackages[0]!.occasionServices,
         });
-        expect(packageServiceLabel(packages()[0]!, 'Premium gift wrapping')).toBe('ፕሪሚየም ማሸጊያ');
-        expect(packageServiceLabel(packages()[0]!, 'Personalized greeting card')).toBe('Personalized greeting card');
+        expect(occasionPackageServiceLabel(packages()[0]!, 'Premium gift wrapping')).toBe('ፕሪሚየም ማሸጊያ');
+        expect(occasionPackageServiceLabel(packages()[0]!, 'Personalized greeting card')).toBe('Personalized greeting card');
 
         const localized = products()[0]!;
         expect(localized).toMatchObject({
@@ -88,71 +99,63 @@ describe('production storefront localization', () => {
         expect(artistServiceOptions(artist)[0]).toEqual({ label: 'የቀጥታ ዘፈን ትዕይንት', value: 'Live Song Performance' });
     });
 
-    it('uses current admin translations in recognized server messages', () => {
+    it('uses current admin translations in recognized server messages only', () => {
         const product = { ...demoProducts[0]!, translations: { am: {
             name: 'የአስተዳዳደር ስጦታ',
             attributes: { 101: { name: 'የአስተዳዳደር ባህሪ' } },
         } } };
-        const addon = { ...demoAddons[0]!, translations: { am: { name: 'የአስተዳዳደር ተጨማሪ' } } };
-        setPageProps({ products: [product], addons: [addon] });
+        setPageProps({ products: [product] });
         setLocale('am');
 
         expect(serverMessage('Choose Flower Count for Red Rose Gift Box.')).toBe(t(
             'Choose {attribute} for {product}.',
             { attribute: 'የአስተዳዳደር ባህሪ', product: 'የአስተዳዳደር ስጦታ' },
         ));
-        expect(serverMessage('Handwritten Greeting Card does not apply to this package.')).toBe(t(
-            '{addon} does not apply to this package.', { addon: 'የአስተዳዳደር ተጨማሪ' },
+        expect(serverMessage('Invalid Flower Count option for Red Rose Gift Box.')).toBe(t(
+            'Invalid {attribute} option for {product}.',
+            { attribute: 'የአስተዳዳደር ባህሪ', product: 'የአስተዳዳደር ስጦታ' },
         ));
+        const unknown = 'Choose Flower Count for Customer Entered Gift.';
+        expect(serverMessage(unknown)).toBe(unknown);
     });
 
-    it('resolves server product messages from canonical bag lines when the page has no catalog', () => {
+    it('resolves product messages from the shared catalog on partial pages', () => {
         const product = { ...demoProducts[0]!, translations: { am: {
-            name: 'የቦርሳ ስጦታ',
-            attributes: { 101: { name: 'የቦርሳ ባህሪ' } },
+            name: 'የጋራ ካታሎግ ስጦታ',
+            attributes: { 101: { name: 'የጋራ ካታሎግ ባህሪ' } },
         } } };
-        const shop = useShop();
-        const previousItems = shop.state.items;
-        try {
-            setPageProps({ products: [] });
-            shop.state.items = [];
-            shop.addItem(product);
-            setLocale('am');
-            expect(serverMessage('Choose Flower Count for Red Rose Gift Box.')).toBe(t(
-                'Choose {attribute} for {product}.',
-                { attribute: 'የቦርሳ ባህሪ', product: 'የቦርሳ ስጦታ' },
-            ));
-            expect(shop.state.items[0]!.product.name).toBe('Red Rose Gift Box');
-        } finally {
-            shop.state.items = previousItems;
-        }
+        installCatalog({ products: [product] }, { products: [] });
+        setLocale('am');
+        expect(serverMessage('Choose Flower Count for Red Rose Gift Box.')).toBe(t(
+            'Choose {attribute} for {product}.',
+            { attribute: 'የጋራ ካታሎግ ባህሪ', product: 'የጋራ ካታሎግ ስጦታ' },
+        ));
     });
 
     it('persists locale independently from currency and keeps canonical cart and occasion data', async () => {
         const product = { ...demoProducts[0]!, stock: 3, translations: { am: { name: 'የቀይ ሮዝ ስጦታ ሳጥን' } } };
         const occasion = { ...demoOccasions[0]!, translations: { am: { name: 'ሰርግ' } } };
-        setPageProps({ products: [product], packages: demoPackages, addons: [], artists: demoArtists, occasions: [occasion] });
+        installCatalog({ products: [product], occasions: [occasion] });
         const shop = useShop();
-        shop.clearCart();
         shop.state.currency = 'USD';
-        shop.addItem(products()[0]!, 1, {});
+        const options = requiredOptions(product);
+        expect(shop.addItem(products()[0]!, 1, options)).toBe(1);
         shop.state.config.artistService = 'Live Song Performance';
         shop.state.cartOpen = false;
 
         setLocale('am');
         await nextTick();
-
         expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('"am"');
         expect(document.documentElement.lang).toBe('am');
         expect(document.documentElement.dir).toBe('ltr');
         expect(shop.state.currency).toBe('USD');
         expect(shop.state.config.artistService).toBe('Live Song Performance');
         expect(shop.state.items[0]!.product).toMatchObject({ id: 1, slug: 'red-rose-gift-box', name: demoProducts[0]!.name });
+        expect(shop.state.items[0]!.selectedOptions).toEqual(options);
         expect(localizedProduct(shop.state.items[0]!.product).name).toBe('የቀይ ሮዝ ስጦታ ሳጥን');
         expect(localizedProduct(shop.state.items[0]!.product).stock).toBe(3);
         expect(products()[0]!.stock).toBe(3);
         expect(canonicalOccasionName(occasionCollections()[0]!)).toBe(demoOccasions[0]!.name);
-        expect(shop.state.items[0]!.selectedOptions).toEqual({});
         expect(t('Switch currency, currently {currency}', { currency: shop.state.currency })).toBe('ምንዛሪ ቀይር፣ አሁን USD');
         expect(t('Untranslated interface text')).toBe('Untranslated interface text');
 
@@ -184,15 +187,19 @@ describe('production storefront localization', () => {
         }
     });
 
-    it('uses dashboard display translations without translating free-text relationships', async () => {
+    it('uses dashboard occasion/bundle/tier translations without translating free-text relationships', async () => {
         setLocale('am');
         setPageProps({
             customer: { name: 'Real Customer', email: 'real@example.com', phone: '', country: 'Ethiopia' },
             dashboardOrders: [{
-                number: 'KG-REAL-1', date: '2026-12-18', recipient: 'Customer Name', package: 'VIP Surprise',
+                number: 'KG-REAL-1', date: '2026-12-18', recipient: 'Customer Name',
+                occasion: 'Wedding', giftBundle: 'Wedding Bundle', serviceTier: 'VIP Surprise', artistName: 'Teddy Afa',
                 status: 'Artist & Surprise Arrangement', statusKey: 'surprise_arrangement', stage: 4,
                 total: 100, currency: 'ETB', image: '/images/hero-surprise.jpg',
-                translations: { am: { package: 'የአስተዳዳደር ጥቅል' } },
+                translations: { am: {
+                    occasion: 'የአስተዳዳደር ዝግጅት', giftBundle: 'የአስተዳዳደር ጥቅል',
+                    serviceTier: 'የአስተዳዳደር ደረጃ', artistName: 'የአስተዳዳደር አርቲስት',
+                } },
             }],
             recipients: [{ id: 1, name: 'Customer Recipient', phone: '+251911000000', city: 'Addis Ababa', relation: 'Sister' }],
         });
@@ -202,7 +209,9 @@ describe('production storefront localization', () => {
         try {
             app.mount(host);
             await nextTick();
-            expect(host.textContent).toContain('የአስተዳዳደር ጥቅል');
+            for (const label of ['የአስተዳዳደር ዝግጅት', 'የአስተዳዳደር ጥቅል', 'የአስተዳዳደር ደረጃ', 'የአስተዳዳደር አርቲስት']) {
+                expect(host.textContent).toContain(label);
+            }
             expect(host.textContent).toContain(t('surprise_arrangement'));
             const recipientsTab = [...host.querySelectorAll<HTMLButtonElement>('button')]
                 .find((button) => button.textContent?.includes(t('Saved Recipients')))!;
@@ -215,19 +224,21 @@ describe('production storefront localization', () => {
             overviewTab.click();
             setLocale('en');
             await nextTick();
+            expect(host.textContent).toContain('Wedding Bundle');
             expect(host.textContent).toContain('VIP Surprise');
-            expect(host.textContent).not.toContain('የአስተዳዳደር ጥቅል');
+            expect(host.textContent).not.toContain('የአስተዳዳደር');
         } finally {
             app.unmount();
             host.remove();
         }
     });
 
-    it('renders optional demo catalog translations without changing canonical options', async () => {
+    it('renders demo-payment translations without changing canonical options or relationship fields', async () => {
         setLocale('am');
         setPageProps({ demoOrder: {
             id: 1, orderNumber: 'KG-DEMO-REAL', paymentStatus: 'pending', statusLabel: 'Order Received',
-            currency: 'ETB', subtotal: 100, packageFee: 20, artistFee: 30, addonsFee: 10, deliveryFee: 5, total: 165,
+            currency: 'ETB', subtotal: 100, packageFee: 20, serviceFee: 15, artistFee: 30, deliveryFee: 5, total: 170,
+            occasion: { name: 'Wedding', translations: { am: { name: 'የአስተዳዳደር ዝግጅት' } } },
             items: [{
                 name: 'Red Rose Gift Box', quantity: 1, total: 100, options: ['Flower Count: 24 Roses'],
                 translations: { am: {
@@ -235,8 +246,8 @@ describe('production storefront localization', () => {
                     options: { 'Flower Count: 24 Roses': 'የአስተዳዳደር ምርጫ' },
                 } },
             }],
-            package: { name: 'VIP Surprise', total: 20, translations: { am: { name: 'የአስተዳዳደር ጥቅል' } } },
-            addons: [{ name: 'Handwritten Greeting Card', total: 10, translations: { am: { name: 'የአስተዳዳደር ተጨማሪ' } } }],
+            giftBundle: { name: 'Wedding Bundle', total: 20, translations: { am: { name: 'የአስተዳዳደር ጥቅል' } } },
+            serviceTier: { name: 'VIP Surprise', total: 15, translations: { am: { name: 'የአስተዳዳደር ደረጃ' } } },
             artist: {
                 name: 'Teddy Afa', service: 'Live Song Performance', total: 30,
                 translations: { am: { name: 'የአስተዳዳደር አርቲስት', service: 'የአስተዳዳደር አገልግሎት' } },
@@ -249,15 +260,15 @@ describe('production storefront localization', () => {
             app.mount(host);
             await nextTick();
             for (const label of [
-                'የአስተዳዳደር ስጦታ', 'የአስተዳዳደር ምርጫ', 'የአስተዳዳደር ጥቅል',
-                'የአስተዳዳደር ተጨማሪ', 'የአስተዳዳደር አርቲስት', 'የአስተዳዳደር አገልግሎት',
+                'የአስተዳዳደር ስጦታ', 'የአስተዳዳደር ምርጫ', 'የአስተዳዳደር ዝግጅት',
+                'የአስተዳዳደር ጥቅል', 'የአስተዳዳደር ደረጃ', 'የአስተዳዳደር አርቲስት', 'የአስተዳዳደር አገልግሎት',
             ]) expect(host.textContent).toContain(label);
             expect(host.textContent).not.toContain('Flower Count: 24 Roses');
             setLocale('en');
             await nextTick();
             for (const label of [
-                'Red Rose Gift Box', 'Flower Count: 24 Roses', 'VIP Surprise',
-                'Handwritten Greeting Card', 'Teddy Afa', 'Live Song Performance',
+                'Red Rose Gift Box', 'Flower Count: 24 Roses', 'Wedding', 'Wedding Bundle',
+                'VIP Surprise', 'Teddy Afa', 'Live Song Performance',
             ]) expect(host.textContent).toContain(label);
             expect(host.textContent).not.toContain('የአስተዳዳደር');
         } finally {
@@ -266,17 +277,19 @@ describe('production storefront localization', () => {
         }
     });
 
-    it('uses tracking snapshots only in Amharic and restores canonical text in English', async () => {
+    it('uses tracking occasion/bundle/tier snapshots only in Amharic and restores canonical text in English', async () => {
         window.history.replaceState({}, '', '/track-order?order=KG-REAL-2');
         setLocale('am');
         setPageProps({ trackingOrder: {
             orderNumber: 'KG-REAL-2', status: 'surprise_arrangement', statusLabel: 'Artist & Surprise Arrangement',
-            paymentStatus: 'paid', paymentMode: 'chapa', currency: 'ETB', total: 165,
+            paymentStatus: 'paid', paymentMode: 'chapa', currency: 'ETB', total: 170,
             recipientName: 'Customer Recipient', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Customer Address',
-            deliveryDate: '2026-12-18', deliveryTimeWindow: '14:00 - 16:00', package: 'VIP Surprise',
+            deliveryDate: '2026-12-18', deliveryTimeWindow: '14:00 - 16:00',
+            occasion: 'Wedding', giftBundle: 'Wedding Bundle', serviceTier: 'VIP Surprise',
             artistName: 'Teddy Afa', artistService: 'Live Song Performance', proofMedia: [], history: [],
             translations: { am: {
-                package: 'የአስተዳዳደር ጥቅል', artistName: 'የአስተዳዳደር አርቲስት', artistService: 'የአስተዳዳደር አገልግሎት',
+                occasion: 'የአስተዳዳደር ዝግጅት', giftBundle: 'የአስተዳዳደር ጥቅል', serviceTier: 'የአስተዳዳደር ደረጃ',
+                artistName: 'የአስተዳዳደር አርቲስት', artistService: 'የአስተዳዳደር አገልግሎት',
             } },
         } });
         const host = document.createElement('div');
@@ -285,19 +298,19 @@ describe('production storefront localization', () => {
         try {
             app.mount(host);
             await nextTick();
-            for (const label of ['የአስተዳዳደር ጥቅል', 'የአስተዳዳደር አርቲስት', 'የአስተዳዳደር አገልግሎት']) {
-                expect(host.textContent).toContain(label);
-            }
+            for (const label of [
+                'የአስተዳዳደር ዝግጅት', 'የአስተዳዳደር ጥቅል', 'የአስተዳዳደር ደረጃ',
+                'የአስተዳዳደር አርቲስት', 'የአስተዳዳደር አገልግሎት',
+            ]) expect(host.textContent).toContain(label);
             setLocale('en');
             await nextTick();
-            for (const label of ['VIP Surprise', 'Teddy Afa', 'Live Song Performance']) {
+            for (const label of ['Wedding', 'Wedding Bundle', 'VIP Surprise', 'Teddy Afa', 'Live Song Performance']) {
                 expect(host.textContent).toContain(label);
             }
             expect(host.textContent).not.toContain('የአስተዳዳደር');
         } finally {
             app.unmount();
             host.remove();
-            window.history.replaceState({}, '', '/');
         }
     });
 });
