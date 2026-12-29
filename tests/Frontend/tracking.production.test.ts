@@ -78,11 +78,13 @@ async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa', orderOve
     installCatalog({}, {
         trackingOrder: {
             orderNumber: 'KG-TEST-1001', status: 'order_received', statusLabel: 'Order Received',
-            paymentStatus: 'pending', paymentMode, currency: 'ETB', total: 2100,
+            paymentStatus: 'pending', paymentMode, currency: 'ETB',
+            subtotal: 1000, packageFee: 500, serviceFee: 500, artistFee: 0,
+            deliveryFee: 100, bundleDeliveryFee: 100, serviceDeliveryFee: 0, total: 2100,
             recipientName: 'Recipient', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Test address',
             deliveryDate: '2026-12-20', deliveryTimeWindow: '10:00 - 12:00',
             occasion: 'Gena / Christmas', giftBundle: 'Gena / Christmas Family Bundle', serviceTier: 'Standard Surprise',
-            artistName: null, artistAvatar: null, artistService: null, proofMedia: [], history: [],
+            artistName: null, artistAvatar: null, artistService: null, artistServiceReference: null, proofMedia: [], history: [],
             ...orderOverrides,
         },
         flash: {}, errors: {},

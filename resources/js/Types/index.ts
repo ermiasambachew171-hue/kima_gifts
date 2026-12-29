@@ -78,6 +78,21 @@ export interface PackageIncludedItem {
     options: Record<string, number> | [];
 }
 
+export interface ArtistServiceSummary {
+    id: number;
+    name: string;
+    reference?: string;
+}
+
+export interface ArtistServiceOffer {
+    id: number;
+    serviceId: number;
+    name: string;
+    reference?: string;
+    priceEtb: number;
+    priceUsd: number;
+}
+
 export interface SurprisePackage extends TranslatableContent {
     id: number;
     slug: string;
@@ -89,6 +104,9 @@ export interface SurprisePackage extends TranslatableContent {
     description: string;
     priceEtb: number;
     priceUsd: number;
+    deliveryFeeEtb: number;
+    deliveryFeeUsd: number;
+    defaultArtistService?: ArtistServiceSummary | null;
     occasionServices: string[];
     includedItems?: PackageIncludedItem[];
     popular: boolean;
@@ -106,6 +124,7 @@ export interface Artist extends TranslatableContent {
     feeEtb: number;
     feeUsd: number;
     services: string[];
+    serviceOffers: ArtistServiceOffer[];
     available: boolean;
     featured: boolean;
     unavailableDates?: string[];
@@ -134,6 +153,8 @@ export interface CartConfig {
     servicePackageSlug: string | null;
     occasionSlug: string | null;
     artistId: number | null;
+    /** Stable catalog ID; artistService remains a readable legacy/name snapshot. */
+    artistServiceId: number | null;
     artistService: string | null;
     deliveryDate: string | null;
 }
@@ -166,5 +187,7 @@ export interface CartTotals {
     serviceFee: number;
     artistFee: number;
     deliveryFee: number;
+    bundleDeliveryFee: number;
+    serviceDeliveryFee: number;
     total: number;
 }

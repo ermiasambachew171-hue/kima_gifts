@@ -22,6 +22,7 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\Rule;
 use UnitEnum;
 
 class SurprisePackageResource extends Resource
@@ -33,6 +34,9 @@ class SurprisePackageResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
+        $artistTier = fn (Get $get): bool => $get('package_type') === 'service_tier'
+            && in_array($get('tier_level'), ['vip', 'vvip'], true);
+
         return $schema->components([
             TextInput::make('name')->required(),
             TextInput::make('slug')->required()->unique(ignoreRecord: true),
@@ -49,6 +53,14 @@ class SurprisePackageResource extends Resource
                 ->dehydrated(fn (Get $get): bool => $get('package_type') === 'service_tier')
                 ->unique(ignoreRecord: true)
                 ->helperText('Standard never takes an artist. VIP and VVIP always require an assigned occasion artist.'),
+            Select::make('default_artist_service_id')->label('Default artist service')
+                ->relationship('defaultArtistService', 'name', fn (Builder $query): Builder => $query->active()->orderBy('sort_order')->orderBy('name'))
+                ->searchable()->preload()->visible($artistTier)->required($artistTier)->dehydrated($artistTier)
+                ->rule(
+                    Rule::exists('artist_services', 'id')->where(fn ($query) => $query->where('is_active', true)),
+                    $artistTier,
+                )
+                ->helperText('Used when the customer has not chosen another service. The selected artist must offer this service; otherwise the customer must choose one of that artist’s active offers.'),
             Select::make('occasions')->relationship('occasions', 'name', fn (Builder $query): Builder => $query->active())
                 ->multiple()->searchable()->preload()->columnSpanFull()
                 ->visible(fn (Get $get): bool => $get('package_type') === 'gift_bundle')
@@ -58,6 +70,14 @@ class SurprisePackageResource extends Resource
             Textarea::make('description')->required()->rows(4)->columnSpanFull(),
             TextInput::make('price_etb')->numeric()->minValue(0)->required(),
             TextInput::make('price_usd')->numeric()->minValue(0)->required(),
+            Section::make('Delivery and equipment')
+                ->description('Set this package’s own vehicle, delivery, and equipment fee. Checkout selects one gift bundle and one service tier, shows both lines, and adds them together. Existing orders keep their saved fee snapshots.')
+                ->schema([
+                    TextInput::make('delivery_fee_etb')->label('Delivery / equipment (ETB)')->numeric()->minValue(0)->required()
+                        ->default(fn (Get $get): float => $get('package_type') === 'service_tier' ? 0.0 : (float) config('kima.delivery_fee.ETB', 100)),
+                    TextInput::make('delivery_fee_usd')->label('Delivery / equipment (USD)')->numeric()->minValue(0)->required()
+                        ->default(fn (Get $get): float => $get('package_type') === 'service_tier' ? 0.0 : (float) config('kima.delivery_fee.USD', 2)),
+                ])->columns(2)->columnSpanFull(),
             TagsInput::make('occasion_services')->columnSpanFull()
                 ->visible(fn (Get $get): bool => $get('package_type') === 'service_tier')
                 ->required(fn (Get $get): bool => $get('package_type') === 'service_tier')
@@ -105,6 +125,9 @@ class SurprisePackageResource extends Resource
             TextColumn::make('tier_level')->badge()->formatStateUsing(fn (?string $state): string => $state ? strtoupper($state) : 'Independent'),
             TextColumn::make('price_etb')->money('ETB')->sortable(),
             TextColumn::make('price_usd')->money('USD')->sortable(),
+            TextColumn::make('delivery_fee_etb')->label('Delivery ETB')->money('ETB')->sortable()->toggleable(),
+            TextColumn::make('delivery_fee_usd')->label('Delivery USD')->money('USD')->sortable()->toggleable(),
+            TextColumn::make('defaultArtistService.name')->label('Default artist service')->toggleable(),
             TextColumn::make('items_count')->counts('items')->label('Preset gifts')->sortable(),
             TextColumn::make('artist_requirement')->label('Artist')->badge()
                 ->state(fn (SurprisePackage $record): string => $record->requiresArtist() ? 'Required' : 'Not required')

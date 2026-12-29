@@ -109,6 +109,8 @@ class OccasionSeeder extends Seeder
                     'description' => $record['description'],
                     'price_etb' => $record['etb'],
                     'price_usd' => $record['usd'],
+                    'delivery_fee_etb' => (float) config('kima.delivery_fee.ETB', 100),
+                    'delivery_fee_usd' => (float) config('kima.delivery_fee.USD', 2),
                     'occasion_services' => null,
                     'is_popular' => $record['popular'],
                     'is_active' => true,

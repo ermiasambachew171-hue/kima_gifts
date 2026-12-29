@@ -33,6 +33,8 @@ class Order extends Model
             'service_fee' => 'decimal:2',
             'artist_fee' => 'decimal:2',
             'delivery_fee' => 'decimal:2',
+            'bundle_delivery_fee' => 'decimal:2',
+            'service_delivery_fee' => 'decimal:2',
             'total_amount' => 'decimal:2',
             'cost_gift_procurement' => 'decimal:2',
             'cost_artist_payout' => 'decimal:2',
@@ -69,6 +71,11 @@ class Order extends Model
     public function artist(): BelongsTo
     {
         return $this->belongsTo(Artist::class);
+    }
+
+    public function artistService(): BelongsTo
+    {
+        return $this->belongsTo(ArtistService::class, 'artist_service_id');
     }
 
     public function items(): HasMany

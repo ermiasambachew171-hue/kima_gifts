@@ -137,7 +137,16 @@ class OrderQuickActions
                         throw ValidationException::withMessages(['artist_booking_status' => 'Only VIP/VVIP orders with an assigned artist can update an artist booking.']);
                     }
                     $assigned = $locked->occasion?->artists()->whereKey($artist->id)->exists() ?? false;
-                    if (! $assigned || ! in_array($locked->artist_service, $artist->available_services ?? [], true)) {
+                    $serviceOffered = $artist->serviceOffers()->with('service')
+                        ->where('is_active', true)
+                        ->whereHas('service', fn ($query) => $query->active())
+                        ->get()
+                        ->contains(fn ($offer): bool => $locked->artist_service_id
+                            ? (int) $offer->artist_service_id === (int) $locked->artist_service_id
+                            : ($locked->artist_service_reference
+                                ? hash_equals((string) $offer->service->slug, (string) $locked->artist_service_reference)
+                                : strcasecmp((string) $offer->service->name, (string) $locked->artist_service) === 0));
+                    if (! $assigned || ! $serviceOffered) {
                         throw ValidationException::withMessages(['artist_booking_status' => 'The artist or service is no longer assigned to this occasion. Review the order before updating the booking.']);
                     }
 

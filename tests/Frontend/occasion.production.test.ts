@@ -13,7 +13,7 @@ vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
 
 import OccasionDetail from '../../resources/js/Pages/OccasionDetail.vue';
 import { demoArtists, demoHolidayOccasions, demoHolidayPackages, demoOccasions } from '../../resources/js/Data/demo';
-import { currentOccasion, occasionCollections } from '../../resources/js/Lib/data';
+import { allPackages, currentOccasion, occasionCollections } from '../../resources/js/Lib/data';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { useShop } from '../../resources/js/Stores/useShop';
 import { catalogOccasions, catalogPackages, catalogProducts, installCatalog } from './helpers';
@@ -42,25 +42,34 @@ beforeEach(() => {
     fetchMock.mockReset();
     fetchMock.mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body)) as {
-            currency: 'ETB' | 'USD'; package_slug: string; service_package_slug: string; artist_id: number | null;
+            currency: 'ETB' | 'USD'; package_slug: string; service_package_slug: string;
+            artist_id: number | null; artist_service_id: number | null; artist_service: string | null;
         };
         const shop = useShop();
-        const bundle = catalogPackages.find((item) => item.slug === body.package_slug)!;
-        const tier = catalogPackages.find((item) => item.slug === body.service_package_slug)!;
+        const bundle = allPackages().find((item) => item.slug === body.package_slug)!;
+        const tier = allPackages().find((item) => item.slug === body.service_package_slug)!;
         const artist = demoArtists.find((item) => item.id === body.artist_id);
-        const money = (record: typeof bundle | typeof artist, kind: 'price' | 'fee') => {
-            if (!record) return 0;
-            if (kind === 'price') return body.currency === 'ETB' ? record.priceEtb : record.priceUsd;
-            return body.currency === 'ETB' ? record.feeEtb : record.feeUsd;
-        };
-        const packageFee = money(bundle, 'price');
-        const serviceFee = money(tier, 'price');
-        const artistFee = money(artist, 'fee');
-        const deliveryFee = body.currency === 'ETB' ? 100 : 2;
+        const offer = artist?.serviceOffers.find((item) => item.serviceId === body.artist_service_id)
+            ?? artist?.serviceOffers.find((item) => item.name === body.artist_service);
+        const price = (record: typeof bundle, kind: 'price' | 'delivery') => body.currency === 'ETB'
+            ? kind === 'price' ? record.priceEtb : record.deliveryFeeEtb
+            : kind === 'price' ? record.priceUsd : record.deliveryFeeUsd;
+        const packageFee = price(bundle, 'price');
+        const serviceFee = price(tier, 'price');
+        const artistFee = offer ? body.currency === 'ETB' ? offer.priceEtb : offer.priceUsd : 0;
+        const bundleDeliveryFee = price(bundle, 'delivery');
+        const serviceDeliveryFee = price(tier, 'delivery');
+        const deliveryFee = bundleDeliveryFee + serviceDeliveryFee;
         const subtotal = shop.subtotal.value;
         return Promise.resolve(jsonResponse({
             currency: body.currency, subtotal, package_fee: packageFee, service_fee: serviceFee,
+            artist: artist ? {
+                id: artist.id, name: artist.name, unit_price: artistFee,
+                service_id: offer?.serviceId ?? null, service_name: offer?.name ?? null,
+                service_reference: offer?.reference ?? null,
+            } : null,
             artist_fee: artistFee, delivery_fee: deliveryFee,
+            bundle_delivery_fee: bundleDeliveryFee, service_delivery_fee: serviceDeliveryFee,
             total: subtotal + packageFee + serviceFee + artistFee + deliveryFee,
         }));
     });
@@ -144,7 +153,10 @@ describe('production occasion collections', () => {
             packageIds: [201, 202, 203],
             artistIds: [1],
         };
-        installCatalog({ occasions: [detail] }, { occasion: detail });
+        const packages = catalogPackages.map((item) => item.slug === 'vip-surprise'
+            ? { ...item, deliveryFeeEtb: 250, deliveryFeeUsd: 5 }
+            : item);
+        installCatalog({ occasions: [detail], packages }, { occasion: detail });
         const shop = useShop();
         await mount();
 
@@ -217,9 +229,11 @@ describe('production occasion collections', () => {
         expect(artistGroup.textContent).not.toContain('Lily Mehret');
         expect(artistGroup.textContent).not.toContain('Dawit Bekele');
         await click('Teddy Afa');
-        expect(host.querySelector('#artist-service')).not.toBeNull();
-        expect(host.querySelector('#artist-service')?.tagName).not.toBe('SELECT');
-        expect(host.querySelector('#artist-service')?.closest('.app-select')).not.toBeNull();
+        const serviceGroup = host.querySelector<HTMLElement>('#artist-service');
+        expect(serviceGroup?.getAttribute('role')).toBe('radiogroup');
+        expect(serviceGroup?.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+        expect(serviceGroup?.closest('.app-select')).toBeNull();
+        expect(serviceGroup?.querySelector<HTMLInputElement>('input:checked')?.value).toBe('2');
         const date = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
         const dateInput = host.querySelector<HTMLInputElement>('#delivery-date')!;
         expect(dateInput).not.toBeNull();
@@ -237,16 +251,19 @@ describe('production occasion collections', () => {
 
         expect(shop.packageFee.value).toBe(1000);
         expect(shop.serviceFee.value).toBe(2500);
-        expect(shop.artistFee.value).toBe(3500);
+        expect(shop.artistFee.value).toBe(1500);
+        expect(shop.bundleDeliveryFee.value).toBe(100);
+        expect(shop.serviceDeliveryFee.value).toBe(250);
+        expect(shop.deliveryFee.value).toBe(350);
         const quoteCall = fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/v1/cart/calculate')).at(-1)!;
         const quoteBody = JSON.parse(String(quoteCall[1]?.body)) as {
             checkout_mode: string; package_slug: string; service_package_slug: string;
-            artist_service: string; delivery: { date: string };
+            artist_service_id: number | null; artist_service: string; delivery: { date: string };
             items: Array<{ product_id: number; quantity: number }>; addon_ids?: unknown;
         };
         expect(quoteBody).toMatchObject({
             checkout_mode: 'occasion_bundle', package_slug: gena.slug, service_package_slug: 'vip-surprise',
-            artist_service: demoArtists[0]!.services[0], delivery: { date },
+            artist_service_id: 2, artist_service: demoArtists[0]!.services[1], delivery: { date },
         });
         expect(quoteBody.items).toEqual(expect.arrayContaining([
             { product_id: 4, quantity: 2, options: {} },
@@ -256,7 +273,24 @@ describe('production occasion collections', () => {
         expect(quoteBody).not.toHaveProperty('addon_ids');
         expect(host.textContent).toContain('Gift bundle fee');
         expect(host.textContent).toContain('Surprise tier fee');
-        expect(host.textContent).toContain('Artist participation fee');
+        expect(host.textContent).toContain('Artist service');
+        expect(host.textContent).toContain('Bundle delivery');
+        expect(host.textContent).toContain('Tier delivery / equipment');
+
+        const liveSong = host.querySelector<HTMLInputElement>('[data-artist-service="Live Song Performance"]')!;
+        liveSong.checked = true;
+        liveSong.dispatchEvent(new Event('change', { bubbles: true }));
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(350);
+        await nextTick();
+        await Promise.resolve();
+        await nextTick();
+        expect(shop.state.config.artistServiceId).toBe(1);
+        expect(shop.state.config.artistService).toBe('Live Song Performance');
+        expect(shop.artistFee.value).toBe(3500);
+        const switchedQuoteCall = fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/v1/cart/calculate')).at(-1)!;
+        const switchedBody = JSON.parse(String(switchedQuoteCall[1]?.body)) as { artist_service_id: number; artist_service: string };
+        expect(switchedBody).toMatchObject({ artist_service_id: 1, artist_service: 'Live Song Performance' });
 
         await click('Gena / Christmas Platinum Bundle');
         const platinum = demoHolidayPackages.find((item) => item.slug === 'gena-platinum-bundle')!;

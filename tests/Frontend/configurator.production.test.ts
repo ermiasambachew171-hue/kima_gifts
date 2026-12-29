@@ -14,7 +14,7 @@ import { demoArtists, demoHolidayOccasions, demoHolidayPackages } from '../../re
 import { setPageProps } from '../../resources/js/Lib/page';
 import { formatMoney } from '../../resources/js/Lib/pricing';
 import { useShop } from '../../resources/js/Stores/useShop';
-import { catalogPackages, installCatalog } from './helpers';
+import { catalogPackages, completeConfig, installCatalog } from './helpers';
 
 const genaGold = demoHolidayPackages.find((item) => item.slug === 'gena-gold-bundle')!;
 const fetchMock = vi.fn();
@@ -28,7 +28,7 @@ function jsonResponse(body: unknown, ok = true): Response {
 function quoteResponse(): Response {
     return jsonResponse({
         currency: 'ETB', subtotal: 13550, package_fee: 1000, service_fee: 500,
-        artist_fee: 0, delivery_fee: 100, total: 15150,
+        artist_fee: 0, delivery_fee: 100, bundle_delivery_fee: 100, service_delivery_fee: 0, total: 15150,
     });
 }
 
@@ -278,7 +278,7 @@ describe('production occasion bundle configurator', () => {
         expect(JSON.parse(String(request.body))).toMatchObject({
             checkout_mode: 'occasion_bundle', occasion_slug: 'gena',
             package_slug: 'gena-gold-bundle', service_package_slug: 'standard-surprise',
-            items: [], artist_id: null, artist_service: null,
+            items: [], artist_id: null, artist_service_id: null, artist_service: null,
         });
         expect(host.textContent).toContain('Server-confirmed price');
         const continueButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
@@ -287,5 +287,36 @@ describe('production occasion bundle configurator', () => {
         continueButton.click();
         await nextTick();
         expect(checkout).toHaveBeenCalledOnce();
+    });
+
+    it('does not silently replace a mismatched saved service during mounting', async () => {
+        const shop = useShop();
+        shop.state.config = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1,
+            artistServiceId: 1, artistService: 'Personal Greeting & Gift Handover',
+            deliveryDate: new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10),
+        });
+        await mount();
+
+        expect(shop.state.config.artistServiceId).toBe(1);
+        expect(shop.state.config.artistService).toBe('Personal Greeting & Gift Handover');
+        expect(host.textContent).toContain('Choose a service offered by Teddy Afa');
+        expect(host.textContent).toContain('Service required');
+        expect(fetchMock).not.toHaveBeenCalled();
+        const continueButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to delivery & checkout'))!;
+        expect(continueButton.disabled).toBe(true);
+
+        host.querySelector<HTMLInputElement>('[data-artist-service="Personal Greeting & Gift Handover"]')!.click();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(300);
+        await nextTick();
+        expect(shop.state.config.artistServiceId).toBe(2);
+        expect(shop.state.config.artistService).toBe('Personal Greeting & Gift Handover');
+        expect(shop.artistFee.value).toBe(1500);
+        const request = fetchMock.mock.calls.at(-1)![1] as RequestInit;
+        expect(JSON.parse(String(request.body))).toMatchObject({
+            artist_id: 1, artist_service_id: 2, artist_service: 'Personal Greeting & Gift Handover',
+        });
     });
 });

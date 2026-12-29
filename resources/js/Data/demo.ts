@@ -59,14 +59,34 @@ export const demoProducts: Product[] = [
     product({ id: 8, slug: 'leather-handbag', name: 'Leather Handbag', category: 'Fashion & Accessories', categorySlug: 'fashion-accessories', priceEtb: 2200, priceUsd: 39, image: '/images/handbag.jpg', shortDescription: 'Structured everyday elegance with polished gold hardware.', occasions: ['Birthday', 'Anniversary', 'Wedding'], rating: 4.8, reviews: 37 }),
 ];
 
-export const demoPackages: SurprisePackage[] = [
+type DemoPackage = Omit<SurprisePackage, 'deliveryFeeEtb' | 'deliveryFeeUsd' | 'defaultArtistService'>
+    & Partial<Pick<SurprisePackage, 'deliveryFeeEtb' | 'deliveryFeeUsd' | 'defaultArtistService'>>;
+
+function demoPackageList(values: DemoPackage[]): SurprisePackage[] {
+    return values.map((value) => {
+        const { deliveryFeeEtb, deliveryFeeUsd, defaultArtistService, ...record } = value;
+        const tierDefault = value.tier === 'vip'
+            ? { id: 2, name: 'Personal Greeting & Gift Handover', reference: 'personal-greeting-gift-handover' }
+            : value.tier === 'vvip'
+                ? { id: 1, name: 'Live Song Performance', reference: 'live-song-performance' }
+                : null;
+        return {
+            ...record,
+            deliveryFeeEtb: deliveryFeeEtb ?? (value.type === 'gift_bundle' ? 100 : 0),
+            deliveryFeeUsd: deliveryFeeUsd ?? (value.type === 'gift_bundle' ? 2 : 0),
+            defaultArtistService: defaultArtistService === undefined ? tierDefault : defaultArtistService,
+        };
+    });
+}
+
+export const demoPackages = demoPackageList([
     { id: 1, slug: 'standard-surprise', name: 'Standard Surprise', type: 'service_tier', tier: 'standard', tagline: 'Beautifully simple. Thoughtfully delivered.', description: 'A simple and affordable way to make someone feel special.', priceEtb: 500, priceUsd: 9, occasionServices: ['Delivery person only', 'Premium gift packaging', 'Handwritten letter', 'Delivery photo proof'], popular: false },
     { id: 2, slug: 'vip-surprise', name: 'VIP Surprise', type: 'service_tier', tier: 'vip', tagline: 'A memorable moment with an Ethiopian artist.', description: 'A memorable surprise with an Ethiopian artist.', priceEtb: 2500, priceUsd: 45, occasionServices: ['Celebrity greeting or performance', 'Luxury gift packaging', 'Handwritten letter', 'Photo and video capture'], popular: true },
     { id: 3, slug: 'vvip-surprise', name: 'VVIP Surprise', type: 'service_tier', tier: 'vvip', tagline: 'An exclusive celebration, directed around them.', description: 'An exclusive celebration for an unforgettable experience.', priceEtb: 7500, priceUsd: 135, occasionServices: ['Dedicated event coordinator', 'Full celebrity appearance', 'Custom packaging and decoration', 'Premium photo and film coverage'], popular: false },
-];
+]);
 
 /** Complete starter bundles for the four general occasions in the preview catalog. */
-export const demoGeneralPackages: SurprisePackage[] = [
+export const demoGeneralPackages = demoPackageList([
     {
         id: 11, slug: 'wedding-elegance-bundle', name: 'Wedding Elegance Bundle', type: 'gift_bundle', tier: null,
         tagline: 'Timeless flowers and a keepsake for the couple.', description: 'A curated bouquet and leather keepsake, with configurable roses available as an extra.',
@@ -103,14 +123,46 @@ export const demoGeneralPackages: SurprisePackage[] = [
             { id: 1108, productId: 5, quantity: 1, options: {} },
         ],
     },
-];
+]);
 
 const dateAfter = (days: number) => storeDateInput(new Date(Date.now() + days * 86400000));
 
 export const demoArtists: Artist[] = [
-    { id: 1, slug: 'teddy-afa', name: 'Teddy Afa', stageName: 'Teddy Afa', role: 'musician', bio: 'Teddy creates warm, unforgettable musical moments with a distinctly Ethiopian spirit. From an intimate birthday song to a full event appearance, every performance is shaped around your person and their story.', avatar: '/images/ethiopian-artist.jpg', previewVideoUrl: null, feeEtb: 3500, feeUsd: 63, services: ['Live Song Performance', 'Personal Greeting & Gift Handover', 'Full Event Appearance'], available: true, featured: true, unavailableDates: [dateAfter(3)] },
-    { id: 2, slug: 'lily-mehret', name: 'Lily Mehret', stageName: 'Lily', role: 'musician', bio: 'Lily brings soulful vocals and genuine warmth to birthdays, anniversaries, and family celebrations. Her personalized greetings make distance feel a little smaller.', avatar: '/images/artist-lily.jpg', previewVideoUrl: null, feeEtb: 3000, feeUsd: 54, services: ['Live Song Performance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(6)] },
-    { id: 3, slug: 'dawit-bekele', name: 'Dawit Bekele', stageName: 'Dawit B.', role: 'comedian', bio: 'Dawit combines quick wit, heartfelt storytelling, and personalized comedy to turn an ordinary gift handover into a story they will retell for years.', avatar: '/images/artist-dawit.jpg', previewVideoUrl: null, feeEtb: 2500, feeUsd: 45, services: ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover'], available: true, featured: true, unavailableDates: [dateAfter(8)] },
+    {
+        id: 1, slug: 'teddy-afa', name: 'Teddy Afa', stageName: 'Teddy Afa', role: 'musician',
+        bio: 'Teddy creates warm, unforgettable musical moments with a distinctly Ethiopian spirit. From an intimate birthday song to a full event appearance, every performance is shaped around your person and their story.',
+        avatar: '/images/ethiopian-artist.jpg', previewVideoUrl: null, feeEtb: 1500, feeUsd: 27,
+        services: ['Live Song Performance', 'Personal Greeting & Gift Handover', 'Full Event Appearance'],
+        serviceOffers: [
+            { id: 101, serviceId: 1, name: 'Live Song Performance', reference: 'live-song-performance', priceEtb: 3500, priceUsd: 63 },
+            { id: 102, serviceId: 2, name: 'Personal Greeting & Gift Handover', reference: 'personal-greeting-gift-handover', priceEtb: 1500, priceUsd: 27 },
+            { id: 103, serviceId: 3, name: 'Full Event Appearance', reference: 'full-event-appearance', priceEtb: 7500, priceUsd: 135 },
+        ],
+        available: true, featured: true, unavailableDates: [dateAfter(3)],
+    },
+    {
+        id: 2, slug: 'lily-mehret', name: 'Lily Mehret', stageName: 'Lily', role: 'musician',
+        bio: 'Lily brings soulful vocals and genuine warmth to birthdays, anniversaries, and family celebrations. Her personalized greetings make distance feel a little smaller.',
+        avatar: '/images/artist-lily.jpg', previewVideoUrl: null, feeEtb: 1200, feeUsd: 22,
+        services: ['Live Song Performance', 'Personal Greeting & Gift Handover'],
+        serviceOffers: [
+            { id: 201, serviceId: 1, name: 'Live Song Performance', reference: 'live-song-performance', priceEtb: 3000, priceUsd: 54 },
+            { id: 202, serviceId: 2, name: 'Personal Greeting & Gift Handover', reference: 'personal-greeting-gift-handover', priceEtb: 1200, priceUsd: 22 },
+        ],
+        available: true, featured: true, unavailableDates: [dateAfter(6)],
+    },
+    {
+        id: 3, slug: 'dawit-bekele', name: 'Dawit Bekele', stageName: 'Dawit B.', role: 'comedian',
+        bio: 'Dawit combines quick wit, heartfelt storytelling, and personalized comedy to turn an ordinary gift handover into a story they will retell for years.',
+        avatar: '/images/artist-dawit.jpg', previewVideoUrl: null, feeEtb: 1500, feeUsd: 27,
+        services: ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover'],
+        serviceOffers: [
+            { id: 301, serviceId: 4, name: 'Personalized Comedy Message', reference: 'personalized-comedy-message', priceEtb: 2500, priceUsd: 45 },
+            { id: 302, serviceId: 3, name: 'Full Event Appearance', reference: 'full-event-appearance', priceEtb: 5000, priceUsd: 90 },
+            { id: 303, serviceId: 2, name: 'Personal Greeting & Gift Handover', reference: 'personal-greeting-gift-handover', priceEtb: 1500, priceUsd: 27 },
+        ],
+        available: true, featured: true, unavailableDates: [dateAfter(8)],
+    },
 ];
 
 export const demoOccasions: Occasion[] = [
@@ -170,7 +222,7 @@ export const demoHolidayProducts: Product[] = [
     holidayProduct({ id: 107, slug: 'celebration-beverage', name: 'Celebration Beverage', category: 'Beverages', categorySlug: 'beverages', priceEtb: 600, priceUsd: 11, image: '/images/holiday-beverage.jpg', shortDescription: 'A chilled beverage to add to the holiday table.', featured: false, occasions: ['Gena', 'Eid al-Fitr', 'Holiday'] }),
 ];
 
-export const demoHolidayPackages: SurprisePackage[] = [
+export const demoHolidayPackages = demoPackageList([
     {
         id: 201, slug: 'gena-basic-bundle', name: 'Gena / Christmas Basic Bundle', type: 'gift_bundle', tier: null,
         tagline: 'Simple holiday favorites for sharing.', description: 'Farm eggs, assorted sweets, and a chilled beverage for a simple Gena gathering.',
@@ -244,7 +296,7 @@ export const demoHolidayPackages: SurprisePackage[] = [
             { id: 2031, productId: 4, quantity: 1, options: {} },
         ],
     },
-];
+]);
 
 export const demoHolidayOccasions: Occasion[] = [
     {

@@ -421,6 +421,184 @@ class OccasionBundlePricingTest extends TestCase
         });
     }
 
+    public function test_default_and_explicit_offers_use_split_delivery_and_independent_artist_prices(): void
+    {
+        $greeting = $this->fixtureArtistService('Personal Greeting & Gift Handover');
+        $greetingOffer = $this->artist->serviceOffers()->create([
+            'artist_service_id' => $greeting->id,
+            'price_etb' => 1200, 'price_usd' => 24, 'sort_order' => 1, 'is_active' => true,
+        ]);
+        $liveOffer = $this->artist->serviceOffers()->with('service')
+            ->where('artist_service_id', $this->vip->default_artist_service_id)->sole();
+        $this->bundle->update(['delivery_fee_etb' => 125, 'delivery_fee_usd' => 3]);
+        $this->vip->update(['delivery_fee_etb' => 250, 'delivery_fee_usd' => 5]);
+        // Legacy shared fees are retained for migration history, not new quotes.
+        $this->artist->update(['participation_fee_etb' => 9999, 'participation_fee_usd' => 999]);
+
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+        ]))->assertOk()->assertJson([
+            'subtotal' => 5000, 'package_fee' => 1000, 'service_fee' => 2500,
+            'artist_fee' => 3500, 'delivery_fee' => 375,
+            'bundle_delivery_fee' => 125, 'service_delivery_fee' => 250, 'total' => 12375,
+            'artist' => [
+                'id' => $this->artist->id,
+                'service_id' => $liveOffer->artist_service_id,
+                'service_name' => 'Live Song',
+                'service_reference' => $liveOffer->service->slug,
+            ],
+        ]);
+
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+            'artist_service_id' => $greeting->id,
+        ]))->assertOk()->assertJson([
+            'artist_fee' => 1200, 'delivery_fee' => 375, 'total' => 10075,
+            'artist' => ['service_id' => $greeting->id, 'service_name' => $greeting->name],
+        ]);
+
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+            'artist_service' => $greeting->slug,
+        ]))->assertOk()->assertJson([
+            'artist_fee' => 1200, 'total' => 10075,
+            'artist' => ['service_id' => $greeting->id, 'service_reference' => $greeting->slug],
+        ]);
+
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'currency' => 'USD', 'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+            'artist_service_id' => $greeting->id, 'artist_service' => $greeting->slug,
+        ]))->assertOk()->assertJson([
+            'currency' => 'USD', 'subtotal' => 100, 'package_fee' => 18, 'service_fee' => 45,
+            'artist_fee' => 24, 'delivery_fee' => 8,
+            'bundle_delivery_fee' => 3, 'service_delivery_fee' => 5, 'total' => 195,
+        ]);
+
+        $otherArtist = $this->fixtureArtist([
+            'name' => 'Other Priced Artist', 'slug' => 'other-priced-artist',
+            'participation_fee_etb' => 9999, 'participation_fee_usd' => 999,
+            'available_services' => [],
+            'service_offers' => [
+                ['service_id' => $liveOffer->artist_service_id, 'price_etb' => 700, 'price_usd' => 14],
+                ['service_id' => $greeting->id, 'price_etb' => 800, 'price_usd' => 16],
+            ],
+        ]);
+        $this->occasion->artists()->syncWithoutDetaching([$otherArtist->id]);
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $otherArtist->id,
+            'artist_service_id' => $greeting->id,
+        ]))->assertOk()->assertJson(['artist_fee' => 800, 'total' => 9675]);
+
+        foreach (['Live Song', $liveOffer->service->slug] as $mismatchedName) {
+            $this->postJson('/api/v1/cart/calculate', $this->quote([
+                'service_package_slug' => $this->vip->slug,
+                'artist_id' => $this->artist->id,
+                'artist_service_id' => $greeting->id,
+                'artist_service' => $mismatchedName,
+            ]))->assertUnprocessable()->assertJsonValidationErrors('artist_service');
+        }
+
+        $greetingOffer->update(['is_active' => false]);
+        $this->postJson('/api/v1/cart/calculate', $this->quote([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+            'artist_service_id' => $greeting->id,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('artist_service');
+    }
+
+    public function test_checkout_preserves_offer_and_split_delivery_snapshots_in_tracking_and_payment(): void
+    {
+        config()->set('services.chapa.api_version', 'v1');
+        $greeting = $this->fixtureArtistService('Personal Greeting & Gift Handover');
+        $offer = $this->artist->serviceOffers()->create([
+            'artist_service_id' => $greeting->id,
+            'price_etb' => 1200, 'price_usd' => 24, 'sort_order' => 1, 'is_active' => true,
+        ]);
+        $this->bundle->update(['delivery_fee_etb' => 125, 'delivery_fee_usd' => 3]);
+        $this->vip->update(['delivery_fee_etb' => 275, 'delivery_fee_usd' => 6]);
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout', 'mode' => 'test'],
+        ])]);
+
+        $this->postJson('/api/v1/checkout/chapa/initialize', $this->checkoutPayload([
+            'service_package_slug' => $this->vip->slug,
+            'artist_id' => $this->artist->id,
+            'artist_service_id' => $greeting->id,
+            'artist_service' => $greeting->slug,
+        ]))->assertCreated()->assertJson(['total' => 10100]);
+
+        $order = Order::query()->sole();
+        $this->assertSame($greeting->id, $order->artist_service_id);
+        $this->assertSame($greeting->name, $order->artist_service);
+        $this->assertSame($greeting->slug, $order->artist_service_reference);
+        $this->assertSame('1200.00', $order->artist_fee);
+        $this->assertSame('125.00', $order->bundle_delivery_fee);
+        $this->assertSame('275.00', $order->service_delivery_fee);
+        $this->assertSame('400.00', $order->delivery_fee);
+        $this->assertSame('10100.00', $order->total_amount);
+        $this->assertSame('10100.00', $order->paymentTransactions()->sole()->amount);
+
+        Http::assertSent(function ($request): bool {
+            $invoices = $request['meta']['invoices'] ?? [];
+
+            return $request['amount'] === '10100.00'
+                && collect($invoices)->contains(fn (array $invoice): bool => $invoice['key'] === 'Assigned Artist · Personal Greeting & Gift Handover' && $invoice['value'] === '1,200.00')
+                && collect($invoices)->contains(fn (array $invoice): bool => $invoice['key'] === 'Gift bundle delivery' && $invoice['value'] === '125.00')
+                && collect($invoices)->contains(fn (array $invoice): bool => $invoice['key'] === 'Service tier delivery / equipment' && $invoice['value'] === '275.00');
+        });
+
+        $greeting->update(['name' => 'Renamed Service', 'slug' => 'renamed-service']);
+        $offer->update(['price_etb' => 9999, 'price_usd' => 999]);
+        $this->bundle->update(['price_etb' => 8888, 'delivery_fee_etb' => 888]);
+        $this->vip->update(['price_etb' => 7777, 'delivery_fee_etb' => 777]);
+        $order->refresh();
+        $this->assertSame('Personal Greeting & Gift Handover', $order->artist_service);
+        $this->assertSame('personal-greeting-gift-handover', $order->artist_service_reference);
+        $this->assertSame('1200.00', $order->artist_fee);
+        $this->assertSame('125.00', $order->bundle_delivery_fee);
+        $this->assertSame('275.00', $order->service_delivery_fee);
+        $this->assertSame('10100.00', $order->total_amount);
+
+        $tracking = StorefrontData::trackingOrder($order->fresh());
+        $this->assertSame('Personal Greeting & Gift Handover', $tracking['artistService']);
+        $this->assertSame('personal-greeting-gift-handover', $tracking['artistServiceReference']);
+        $this->assertSame(1200.0, $tracking['artistFee']);
+        $this->assertSame(125.0, $tracking['bundleDeliveryFee']);
+        $this->assertSame(275.0, $tracking['serviceDeliveryFee']);
+        $this->assertSame(10100.0, $tracking['total']);
+        $demo = StorefrontData::demoPaymentOrder($order->fresh());
+        $this->assertSame('Personal Greeting & Gift Handover', $demo['artist']['service']);
+        $this->assertSame('personal-greeting-gift-handover', $demo['artist']['serviceReference']);
+        $this->assertSame(125.0, $demo['bundleDeliveryFee']);
+        $this->assertSame(275.0, $demo['serviceDeliveryFee']);
+        $this->assertSame(10100.0, $demo['total']);
+    }
+
+    public function test_legacy_aggregate_delivery_remains_visible_when_split_snapshots_are_zero(): void
+    {
+        $order = $this->fixtureOrder([
+            'delivery_fee' => 175,
+            'bundle_delivery_fee' => 0,
+            'service_delivery_fee' => 0,
+        ]);
+
+        $this->assertSame([175.0, 0.0], StorefrontData::deliverySnapshot($order));
+        $tracking = StorefrontData::trackingOrder($order);
+        $this->assertSame(175.0, $tracking['deliveryFee']);
+        $this->assertSame(175.0, $tracking['bundleDeliveryFee']);
+        $this->assertSame(0.0, $tracking['serviceDeliveryFee']);
+        $demo = StorefrontData::demoPaymentOrder($order);
+        $this->assertSame(175.0, $demo['deliveryFee']);
+        $this->assertSame(175.0, $demo['bundleDeliveryFee']);
+        $this->assertSame(0.0, $demo['serviceDeliveryFee']);
+    }
+
     public function test_checkout_key_reuses_only_an_identical_order_payload(): void
     {
         Http::fake(['*' => Http::response([

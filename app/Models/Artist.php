@@ -14,6 +14,11 @@ class Artist extends Model
 {
     protected $guarded = ['id'];
 
+    /** Legacy migration/seed snapshot only; new quotes use serviceOffers. */
+    protected $attributes = [
+        'available_services' => '[]',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -29,6 +34,18 @@ class Artist extends Model
     public function unavailabilities(): HasMany
     {
         return $this->hasMany(ArtistUnavailability::class);
+    }
+
+    public function serviceOffers(): HasMany
+    {
+        return $this->hasMany(ArtistServiceOffer::class);
+    }
+
+    public function artistServices(): BelongsToMany
+    {
+        return $this->belongsToMany(ArtistService::class, 'artist_service_offers')
+            ->withPivot(['id', 'price_etb', 'price_usd', 'sort_order', 'is_active'])
+            ->withTimestamps();
     }
 
     public function occasions(): BelongsToMany

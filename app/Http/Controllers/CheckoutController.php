@@ -125,7 +125,9 @@ class CheckoutController extends Controller
             'service_package_slug' => ['required', 'string', 'max:190'],
             'occasion_slug' => ['required', 'string', 'max:190'],
             'artist_id' => ['nullable', 'integer'],
-            'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
+            'artist_service_id' => ['nullable', 'integer'],
+            // OrderPricing resolves blank references from the tier default.
+            'artist_service' => ['nullable', 'string', 'max:190'],
         ]);
 
         $expectedCurrency = $data['buyer_mode'] === 'local' ? 'ETB' : 'USD';

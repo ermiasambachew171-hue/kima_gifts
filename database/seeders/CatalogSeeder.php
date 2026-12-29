@@ -3,11 +3,13 @@
 namespace Database\Seeders;
 
 use App\Models\Artist;
+use App\Models\ArtistService;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductAttribute;
 use App\Models\SurprisePackage;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Str;
 
 class CatalogSeeder extends Seeder
 {
@@ -97,6 +99,7 @@ class CatalogSeeder extends Seeder
             ['Dawit Bekele', 'dawit-bekele', 'Dawit B.', 'comedian', '/images/artist-dawit.jpg', 2500, 45, ['Personalized Comedy Message', 'Full Event Appearance', 'Personal Greeting & Gift Handover']],
         ];
 
+        $newArtistIds = [];
         foreach ($artists as [$name, $slug, $stage, $role, $avatar, $etb, $usd, $services]) {
             $artist = Artist::updateOrCreate(['slug' => $slug], [
                 'name' => $name, 'stage_name' => $stage, 'role_type' => $role,
@@ -105,13 +108,94 @@ class CatalogSeeder extends Seeder
                 'participation_fee_usd' => $usd, 'available_services' => $services,
                 'is_available' => true, 'is_featured' => true,
             ]);
+            if ($artist->wasRecentlyCreated) {
+                $newArtistIds[] = $artist->id;
+            }
 
             if ($slug === 'teddy-afa') {
-                $artist->unavailabilities()->updateOrCreate(
-                    ['unavailable_date' => now()->addDays(3)->toDateString()],
-                    ['reason' => 'Previously scheduled performance'],
+                $unavailableDate = now()->addDays(3)->toDateString();
+                $unavailability = $artist->unavailabilities()
+                    ->whereDate('unavailable_date', $unavailableDate)
+                    ->first();
+                if ($unavailability) {
+                    $unavailability->update(['reason' => 'Previously scheduled performance']);
+                } else {
+                    $artist->unavailabilities()->create([
+                        'unavailable_date' => $unavailableDate,
+                        'reason' => 'Previously scheduled performance',
+                    ]);
+                }
+            }
+        }
+
+        $this->syncArtistServicePricing($newArtistIds);
+    }
+
+    private function syncArtistServicePricing(array $newArtistIds = []): void
+    {
+        $services = [];
+        $newArtistIds = array_fill_keys($newArtistIds, true);
+        foreach (Artist::query()->orderBy('id')->get() as $artist) {
+            // Existing artists may have changed their legacy service list.
+            // Only seed new artists' initial offers; reseeding must not undo
+            // deliberate offer additions, deletions, prices, or active flags.
+            $legacyServices = isset($newArtistIds[$artist->id])
+                ? ($artist->available_services ?? [])
+                : $artist->serviceOffers()->with('service')->get()
+                    ->map(fn ($offer) => $offer->service?->name)
+                    ->filter()
+                    ->values()
+                    ->all();
+            foreach (array_values($legacyServices) as $index => $name) {
+                if (! is_string($name) || trim($name) === '') {
+                    continue;
+                }
+                $name = trim($name);
+                $key = Str::lower($name);
+                if (! isset($services[$key])) {
+                    $service = ArtistService::query()->whereRaw('LOWER(name) = ?', [$key])->first();
+                    if (! $service) {
+                        $baseSlug = Str::slug($name) ?: 'artist-service-'.substr(hash('sha256', $key), 0, 12);
+                        $slug = $baseSlug;
+                        $suffix = 2;
+                        while (ArtistService::query()->where('slug', $slug)->exists()) {
+                            $slug = $baseSlug.'-'.$suffix++;
+                        }
+                        $service = ArtistService::create([
+                            'name' => $name, 'slug' => $slug,
+                            'sort_order' => ArtistService::query()->count(), 'is_active' => true,
+                        ]);
+                    }
+                    $services[$key] = $service;
+                }
+
+                // firstOrCreate is intentional: reseeding must not overwrite
+                // an administrator's individual price or active flag.
+                $artist->serviceOffers()->firstOrCreate(
+                    ['artist_service_id' => $services[$key]->id],
+                    [
+                        'price_etb' => (float) $artist->participation_fee_etb,
+                        'price_usd' => (float) $artist->participation_fee_usd,
+                        'sort_order' => $index,
+                        'is_active' => true,
+                    ],
                 );
             }
+        }
+
+        $defaults = [
+            'vip' => 'personal greeting & gift handover',
+            'vvip' => 'live song performance',
+        ];
+        $fallback = ArtistService::query()->orderBy('sort_order')->orderBy('id')->first();
+        foreach (SurprisePackage::query()->serviceTiers()->whereIn('tier_level', ['vip', 'vvip'])->get() as $tier) {
+            if ($tier->default_artist_service_id !== null) {
+                continue;
+            }
+            $key = $defaults[$tier->tier_level] ?? '';
+            $tier->forceFill([
+                'default_artist_service_id' => isset($services[$key]) ? $services[$key]->id : $fallback?->id,
+            ])->save();
         }
     }
 

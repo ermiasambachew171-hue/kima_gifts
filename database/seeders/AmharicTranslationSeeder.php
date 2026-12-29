@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\Artist;
+use App\Models\ArtistService;
 use App\Models\Category;
 use App\Models\Occasion;
 use App\Models\Product;
@@ -19,6 +20,7 @@ class AmharicTranslationSeeder extends Seeder
         $this->seedPackages();
         $this->seedProducts();
         $this->seedArtists();
+        $this->seedArtistServices();
         $this->seedOccasions();
         $this->seedMoments();
     }
@@ -194,6 +196,16 @@ class AmharicTranslationSeeder extends Seeder
                 'bio_am' => "{$nameAm} ሞቅ ያለ እና የማይረሳ ተሞክሮዎችን ከኢትዮጵያዊ መንፈስ ጋር ይፈጥራሉ። ለግላዊ ሰላምታዎች፣ ለቀረቡ ትዕይንቶች እና ለሙሉ የክብረ በዓል ተሳትፎ ዝግጁ ናቸው።",
                 'available_services_am' => $this->onlyCanonical($services, $artist->available_services ?? []),
             ]);
+        }
+    }
+
+    private function seedArtistServices(): void
+    {
+        foreach ($this->serviceTranslations() as $name => $translation) {
+            $service = ArtistService::query()->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
+            if ($service) {
+                $this->fillBlank($service, ['name_am' => $translation]);
+            }
         }
     }
 

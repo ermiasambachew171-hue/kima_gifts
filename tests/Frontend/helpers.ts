@@ -46,6 +46,7 @@ export function completeConfig(overrides: Record<string, unknown> = {}) {
         servicePackageSlug: 'standard-surprise',
         occasionSlug: 'gena',
         artistId: null,
+        artistServiceId: null,
         artistService: null,
         deliveryDate: null,
         ...overrides,

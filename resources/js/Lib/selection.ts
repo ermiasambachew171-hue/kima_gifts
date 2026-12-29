@@ -1,5 +1,6 @@
 import type { Artist, CartConfig, CartItem, Occasion, SurprisePackage } from '@/Types';
 import { normalizeOptionSelection } from '@/Lib/options';
+import { artistServiceSelection } from '@/Lib/data';
 
 type Translator = (source: string, replacements?: Record<string, string | number>) => string;
 const english: Translator = (source, replacements = {}) => {
@@ -40,14 +41,16 @@ export function selectionConfigurationError(
     if (!(selectedBundle.includedItems?.length)) return translate('This gift bundle has no configured gifts. Choose another bundle.');
 
     const artistRequired = tierRequiresArtist(selectedTier);
-    if (!artistRequired && (config.artistId || config.artistService)) return translate('Standard is delivery-person-only. Remove the artist and artist service.');
+    const selectedService = selectedArtist
+        ? artistServiceSelection(selectedArtist, config.artistServiceId, config.artistService)
+        : undefined;
+    if (!artistRequired && (config.artistId || config.artistServiceId || config.artistService)) return translate('Standard is delivery-person-only. Remove the artist and artist service.');
     if (artistRequired && !config.artistId) return translate('VIP and VVIP require an artist assigned to this occasion.');
     if (config.artistId && !selectedArtist) return translate('The selected artist is no longer available. Choose another artist.');
     if (artistRequired && selectedArtist && !selectedOccasion.artistIds?.includes(selectedArtist.id)) return translate('Choose an artist assigned to this occasion.');
     if (selectedArtist && !artistRequired) return translate('Standard is delivery-person-only. Remove the artist and artist service.');
     if (selectedArtist && !selectedArtist.available) return translate('{artist} is not accepting bookings. Choose another artist.', { artist: selectedArtist.name });
-    if (selectedArtist && !config.artistService) return translate('Choose a service offered by {artist}.', { artist: selectedArtist.name });
-    if (selectedArtist && config.artistService && !selectedArtist.services.includes(config.artistService)) return translate('Choose a service offered by the selected artist.');
+    if (selectedArtist && artistRequired && !selectedService) return translate('Choose a service offered by {artist}.', { artist: selectedArtist.name });
     if (selectedArtist && !config.deliveryDate) return translate('Choose a delivery date for the selected artist.');
     if (selectedArtist && config.deliveryDate && selectedArtist.unavailableDates?.includes(config.deliveryDate)) return translate('{artist} is unavailable on the selected date. Choose another date.', { artist: selectedArtist.name });
 

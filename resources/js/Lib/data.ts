@@ -11,7 +11,7 @@ import {
     demoOccasionTranslations, demoPackageTranslations, demoProductTranslations,
 } from '@/Data/demoTranslations';
 import type {
-    Artist, Category, ContentTranslation, Locale, Moment, Occasion, Product, ProofMedia,
+    Artist, ArtistServiceOffer, Category, ContentTranslation, Currency, Locale, Moment, Occasion, Product, ProofMedia,
     SurprisePackage, TranslatableContent,
 } from '@/Types';
 
@@ -33,7 +33,8 @@ interface PageProps {
     demoOrder?: {
         id: number; orderNumber: string; paymentStatus: string; statusLabel: string; currency: 'ETB' | 'USD';
         occasion?: { name: string; translations?: { am?: { name?: string } } } | null;
-        subtotal: number; packageFee: number; serviceFee: number; artistFee: number; deliveryFee: number; total: number;
+        subtotal: number; packageFee: number; serviceFee: number; artistFee: number; deliveryFee: number;
+        bundleDeliveryFee: number; serviceDeliveryFee: number; total: number;
         items: Array<{
             name: string; quantity: number; total: number; options: string[];
             translations?: { am?: { name?: string; options?: Record<string, string> } };
@@ -41,7 +42,7 @@ interface PageProps {
         giftBundle?: { name: string; total: number; translations?: { am?: { name?: string } } } | null;
         serviceTier?: { name: string; total: number; translations?: { am?: { name?: string } } } | null;
         artist?: {
-            name: string; service?: string | null; total: number;
+            name: string; service?: string | null; serviceReference?: string | null; total: number;
             translations?: { am?: { name?: string; service?: string } };
         } | null;
     };
@@ -64,11 +65,14 @@ interface PageProps {
     }>;
     recipients?: Array<{ id: number; name: string; phone: string; city: string; subCity?: string; relation?: string; landmark?: string | null; address?: string | null }>;
     trackingOrder?: {
-        orderNumber: string; status: string; statusLabel: string; paymentStatus: string; currency: 'ETB' | 'USD'; total: number;
+        orderNumber: string; status: string; statusLabel: string; paymentStatus: string; currency: 'ETB' | 'USD';
+        subtotal: number; packageFee: number; serviceFee: number; artistFee: number; deliveryFee: number;
+        bundleDeliveryFee: number; serviceDeliveryFee: number; total: number;
         recipientName: string; deliveryCity: string; subCity: string; address?: string | null; landmark?: string | null;
         deliveryDate: string; deliveryTimeWindow: string; giftMessage?: string | null;
         occasion?: string | null; giftBundle?: string | null; serviceTier?: string | null;
-        artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null; artistService?: string | null; proofMedia: ProofMedia[];
+        artistName?: string | null; artistAvatar?: string | null; artistBookingStatus?: string | null;
+        artistService?: string | null; artistServiceReference?: string | null; proofMedia: ProofMedia[];
         paymentMode?: 'chapa' | 'demo' | 'manual';
         history: Array<{ status: string; label: string; note?: string | null; createdAt?: string | null }>;
         translations?: { am?: { occasion?: string; giftBundle?: string; serviceTier?: string; artistName?: string; artistService?: string } };
@@ -170,8 +174,42 @@ export function artistServiceLabel(artist: Artist, service: string): string {
     return listLabel(artist, 'services', service, previewMode ? demoArtistTranslations[artist.id] : undefined);
 }
 
+export function artistServiceOffers(artist: Artist): ArtistServiceOffer[] {
+    return artist.serviceOffers ?? [];
+}
+
+export function artistServiceOffer(artist: Artist, service: string | number | null): ArtistServiceOffer | undefined {
+    if (service === null || service === '') return undefined;
+    return artistServiceOffers(artist).find((offer) => typeof service === 'number'
+        ? offer.serviceId === service
+        : offer.name === service || offer.reference === service);
+}
+
+/** Resolve new ID-based selections and legacy name-only saved carts safely. */
+export function artistServiceSelection(
+    artist: Artist,
+    serviceId: number | null | undefined,
+    serviceName: string | null,
+): ArtistServiceOffer | undefined {
+    const normalizedId = serviceId ?? null;
+    const byId = artistServiceOffer(artist, normalizedId);
+    if (normalizedId !== null) {
+        if (!byId) return undefined;
+        if (serviceName && byId.name !== serviceName && byId.reference !== serviceName) return undefined;
+        return byId;
+    }
+    return artistServiceOffer(artist, serviceName);
+}
+
+export function artistServicePrice(artist: Artist, service: string | number | null, currency: Currency): number {
+    const offer = artistServiceOffer(artist, service);
+    return offer ? currency === 'USD' ? offer.priceUsd : offer.priceEtb : 0;
+}
+
 export function artistServiceOptions(artist: Artist): Array<{ label: string; value: string }> {
-    return artist.services.map((service) => ({ label: artistServiceLabel(artist, service), value: service }));
+    return artistServiceOffers(artist).map((offer) => ({
+        label: artistServiceLabel(artist, offer.name), value: offer.name,
+    }));
 }
 
 export function occasionPackageServiceLabel(item: SurprisePackage, service: string): string {

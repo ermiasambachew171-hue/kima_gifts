@@ -37,9 +37,9 @@ class StorefrontData
             'products' => Product::query()->active()->with(['category', 'attributes.options'])
                 ->orderByDesc('is_featured')->orderBy('name')->get()
                 ->map(self::product(...))->values()->all(),
-            'packages' => SurprisePackage::active()->with('items.product.attributes.options')
+            'packages' => SurprisePackage::active()->with(['items.product.attributes.options', 'defaultArtistService'])
                 ->orderBy('price_etb')->get()->map(self::package(...))->values()->all(),
-            'artists' => Artist::query()->with('unavailabilities')
+            'artists' => Artist::query()->with(['unavailabilities', 'serviceOffers.service'])
                 ->orderByDesc('is_featured')->orderBy('name')->get()
                 ->map(self::artist(...))->values()->all(),
         ];
@@ -152,7 +152,8 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function package(SurprisePackage $package): array
     {
-        $package->loadMissing(['items.product.attributes.options']);
+        $package->loadMissing(['items.product.attributes.options', 'defaultArtistService']);
+        $defaultService = $package->defaultArtistService;
 
         return [
             'id' => $package->id,
@@ -164,6 +165,13 @@ class StorefrontData
             'description' => $package->description,
             'priceEtb' => (float) $package->price_etb,
             'priceUsd' => (float) $package->price_usd,
+            'deliveryFeeEtb' => (float) $package->delivery_fee_etb,
+            'deliveryFeeUsd' => (float) $package->delivery_fee_usd,
+            'defaultArtistService' => $defaultService?->is_active ? [
+                'id' => $defaultService->id,
+                'name' => $defaultService->name,
+                'reference' => $defaultService->slug,
+            ] : null,
             'occasionServices' => $package->occasion_services ?? [],
             'includedItems' => $package->items->map(fn ($item): array => [
                 'id' => $item->id,
@@ -184,18 +192,19 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function artist(Artist $artist): array
     {
-        $unavailableDates = $artist->relationLoaded('unavailabilities')
-            ? $artist->unavailabilities
-                ->filter(fn ($date): bool => $date->unavailable_date->toDateString() >= now()->toDateString())
-                ->sortBy('unavailable_date')
-                ->map(fn ($date): string => $date->unavailable_date->toDateString())
-                ->values()->all()
-            : $artist->unavailabilities()
-                ->whereDate('unavailable_date', '>=', now()->toDateString())
-                ->orderBy('unavailable_date')
-                ->pluck('unavailable_date')
-                ->map(fn ($date): string => Carbon::parse($date)->toDateString())
-                ->values()->all();
+        $artist->loadMissing(['unavailabilities', 'serviceOffers.service']);
+        $unavailableDates = $artist->unavailabilities
+            ->filter(fn ($date): bool => $date->unavailable_date->toDateString() >= now()->toDateString())
+            ->sortBy('unavailable_date')
+            ->map(fn ($date): string => $date->unavailable_date->toDateString())
+            ->values()->all();
+        $offers = $artist->serviceOffers
+            ->filter(fn ($offer): bool => $offer->is_active && $offer->service?->is_active)
+            ->sortBy([['sort_order', 'asc'], ['id', 'asc']])
+            ->values();
+        $serviceTranslations = $offers->mapWithKeys(fn ($offer): array => [
+            $offer->service->name => $offer->service->name_am,
+        ])->filter(fn (?string $translation): bool => filled($translation))->all();
 
         return [
             'id' => $artist->id,
@@ -206,9 +215,19 @@ class StorefrontData
             'bio' => $artist->bio,
             'avatar' => $artist->avatarUrl(),
             'previewVideoUrl' => $artist->preview_video_url,
-            'feeEtb' => (float) $artist->participation_fee_etb,
-            'feeUsd' => (float) $artist->participation_fee_usd,
-            'services' => $artist->available_services ?? [],
+            // Minimum active offer prices power the public "from" label only.
+            // Checkout always uses the selected offer, never these minimums.
+            'feeEtb' => (float) ($offers->min(fn ($offer): float => (float) $offer->price_etb) ?? 0),
+            'feeUsd' => (float) ($offers->min(fn ($offer): float => (float) $offer->price_usd) ?? 0),
+            'services' => $offers->map(fn ($offer): string => $offer->service->name)->values()->all(),
+            'serviceOffers' => $offers->map(fn ($offer): array => [
+                'id' => $offer->id,
+                'serviceId' => $offer->artist_service_id,
+                'name' => $offer->service->name,
+                'reference' => $offer->service->slug,
+                'priceEtb' => (float) $offer->price_etb,
+                'priceUsd' => (float) $offer->price_usd,
+            ])->values()->all(),
             'available' => (bool) $artist->is_available,
             'featured' => (bool) $artist->is_featured,
             'unavailableDates' => $unavailableDates,
@@ -216,7 +235,7 @@ class StorefrontData
                 'name' => $artist->name_am,
                 'stageName' => $artist->stage_name_am,
                 'bio' => $artist->bio_am,
-                'services' => $artist->available_services_am ?? [],
+                'services' => $serviceTranslations,
             ]),
         ];
     }
@@ -294,6 +313,8 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function trackingOrder(Order $order, bool $includePrivateDelivery = true): array
     {
+        $order->loadMissing(['artistService']);
+        [$bundleDeliveryFee, $serviceDeliveryFee] = self::deliverySnapshot($order);
         $data = [
             'orderNumber' => $order->order_number,
             'status' => $order->status->value,
@@ -301,6 +322,13 @@ class StorefrontData
             'paymentStatus' => $order->payment_status->value,
             'paymentMode' => in_array($order->payment_gateway, ['demo', 'manual'], true) ? $order->payment_gateway : 'chapa',
             'currency' => $order->currency,
+            'subtotal' => (float) $order->subtotal,
+            'packageFee' => (float) $order->package_fee,
+            'serviceFee' => (float) $order->service_fee,
+            'artistFee' => (float) $order->artist_fee,
+            'deliveryFee' => (float) $order->delivery_fee,
+            'bundleDeliveryFee' => $bundleDeliveryFee,
+            'serviceDeliveryFee' => $serviceDeliveryFee,
             'total' => (float) $order->total_amount,
             'recipientName' => $order->recipient_name,
             'deliveryCity' => $order->delivery_city,
@@ -317,6 +345,7 @@ class StorefrontData
             'artistAvatar' => $order->artist?->avatarUrl(),
             'artistBookingStatus' => $order->artist_booking_status->value,
             'artistService' => $order->artist_service,
+            'artistServiceReference' => $order->artist_service_reference,
             'proofMedia' => array_values(array_filter(array_map(
                 function (?string $path) use ($order): ?array {
                     $url = Media::proofUrl($order, $path);
@@ -340,7 +369,7 @@ class StorefrontData
                 'serviceTier' => $order->servicePackage?->name_am,
                 'artistName' => $order->artist?->name_am,
                 'artistService' => $order->artist_service
-                    ? ($order->artist?->available_services_am[$order->artist_service] ?? null)
+                    ? ($order->artistService?->name_am ?? ($order->artist?->available_services_am[$order->artist_service] ?? null))
                     : null,
             ]),
         ];
@@ -355,7 +384,8 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function demoPaymentOrder(Order $order): array
     {
-        $order->load(['items.product.attributes.options', 'occasion', 'package', 'servicePackage', 'artist']);
+        $order->load(['items.product.attributes.options', 'occasion', 'package', 'servicePackage', 'artist', 'artistService']);
+        [$bundleDeliveryFee, $serviceDeliveryFee] = self::deliverySnapshot($order);
 
         return [
             'id' => $order->id,
@@ -372,6 +402,8 @@ class StorefrontData
             'serviceFee' => (float) $order->service_fee,
             'artistFee' => (float) $order->artist_fee,
             'deliveryFee' => (float) $order->delivery_fee,
+            'bundleDeliveryFee' => $bundleDeliveryFee,
+            'serviceDeliveryFee' => $serviceDeliveryFee,
             'total' => (float) $order->total_amount,
             'items' => $order->items->map(function ($item): array {
                 $options = collect($item->selected_options ?? [])->map(function ($optionId, $attributeId) use ($item): ?array {
@@ -417,14 +449,28 @@ class StorefrontData
             'artist' => $order->artist ? [
                 'name' => $order->artist->name,
                 'service' => $order->artist_service,
+                'serviceReference' => $order->artist_service_reference,
                 'total' => (float) $order->artist_fee,
                 'translations' => self::am([
                     'name' => $order->artist->name_am,
                     'service' => $order->artist_service
-                        ? ($order->artist->available_services_am[$order->artist_service] ?? null)
+                        ? ($order->artistService?->name_am ?? ($order->artist->available_services_am[$order->artist_service] ?? null))
                         : null,
                 ]),
             ] : null,
         ];
+    }
+
+    /** @return array{0: float, 1: float} */
+    public static function deliverySnapshot(Order $order): array
+    {
+        $bundle = (float) $order->bundle_delivery_fee;
+        $tier = (float) $order->service_delivery_fee;
+        if ($bundle == 0.0 && $tier == 0.0 && (float) $order->delivery_fee != 0.0) {
+            // Pre-split records have only the authoritative aggregate column.
+            $bundle = (float) $order->delivery_fee;
+        }
+
+        return [$bundle, $tier];
     }
 }

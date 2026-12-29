@@ -51,7 +51,7 @@ describe('occasion configuration persistence', () => {
         const shop = useShop();
 
         expect(shop.state.config).toEqual(completeConfig({
-            servicePackageSlug: 'vip-surprise', artistId: 1,
+            servicePackageSlug: 'vip-surprise', artistId: 1, artistServiceId: 1,
             artistService: 'Live Song Performance', deliveryDate,
         }));
         expect(shop.state.config).not.toHaveProperty('addonIds');
@@ -64,9 +64,11 @@ describe('occasion configuration persistence', () => {
         expect(extra?.product.name).toBe('Assorted Holiday Sweets');
         expect(extra?.product.priceEtb).toBe(750);
 
+        shop.state.config.artistServiceId = 2;
         shop.state.config.artistService = 'Personal Greeting & Gift Handover';
         await nextTick();
         expect(JSON.parse(localStorage.getItem(CONFIG_KEY)!).artistService).toBe('Personal Greeting & Gift Handover');
+        expect(JSON.parse(localStorage.getItem(CONFIG_KEY)!).artistServiceId).toBe(2);
         expect(JSON.parse(localStorage.getItem(CONFIG_KEY)!)).not.toHaveProperty('addonIds');
     });
 
@@ -143,5 +145,39 @@ describe('occasion configuration persistence', () => {
         expect(shop.state.config.deliveryDate).toBeNull();
         expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
         expect(JSON.parse(localStorage.getItem(CONFIG_KEY)!)).toEqual(shop.state.config);
+    });
+
+    it('preserves a mismatched saved service ID and name for review instead of applying the tier default', async () => {
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1,
+            artistServiceId: 1, artistService: 'Personal Greeting & Gift Handover', deliveryDate,
+        })));
+        const { useShop, selectionConfigurationError, data } = await loadShop();
+        const shop = useShop();
+
+        expect(shop.state.config.artistServiceId).toBe(1);
+        expect(shop.state.config.artistService).toBe('Personal Greeting & Gift Handover');
+        expect(shop.artistFee.value).toBe(0);
+        const artist = data.artists().find((item) => item.id === 1);
+        const bundle = data.allPackages().find((item) => item.slug === 'gena-gold-bundle');
+        const tier = data.allPackages().find((item) => item.slug === 'vip-surprise');
+        const occasion = data.allOccasionCollections().find((item) => item.slug === 'gena');
+        expect(selectionConfigurationError(shop.state.config, bundle, artist, undefined, tier, occasion))
+            .toContain('Choose a service offered by Teddy Afa');
+    });
+
+    it('canonicalizes a valid legacy reference slug without replacing it with another tier default', async () => {
+        const deliveryDate = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+        localStorage.setItem(CONFIG_KEY, JSON.stringify(completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1,
+            artistServiceId: null, artistService: 'live-song-performance', deliveryDate,
+        })));
+        const { useShop } = await loadShop();
+        const shop = useShop();
+
+        expect(shop.state.config.artistServiceId).toBe(1);
+        expect(shop.state.config.artistService).toBe('Live Song Performance');
+        expect(shop.artistFee.value).toBe(3500);
     });
 });

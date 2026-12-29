@@ -45,7 +45,9 @@ class StorefrontApiController extends Controller
             'service_package_slug' => ['required', 'string', 'max:190'],
             'occasion_slug' => ['required', 'string', 'max:190'],
             'artist_id' => ['nullable', 'integer'],
-            'artist_service' => ['required_with:artist_id', 'nullable', 'string', 'max:190'],
+            'artist_service_id' => ['nullable', 'integer'],
+            // Blank IDs/names use the selected tier's active default when offered.
+            'artist_service' => ['nullable', 'string', 'max:190'],
             'delivery' => ['required_with:artist_id', 'nullable', 'array'],
             'delivery.date' => ['required_with:artist_id', 'nullable', 'date_format:Y-m-d', 'after:today'],
         ]);
@@ -70,12 +72,19 @@ class StorefrontApiController extends Controller
             ], $quote['items']),
             'package' => ['id' => $quote['package']->id, 'name' => $quote['package']->name, 'unit_price' => $quote['package_fee']],
             'service_package' => ['id' => $quote['service_package']->id, 'name' => $quote['service_package']->name, 'unit_price' => $quote['service_fee']],
-            'artist' => $quote['artist'] ? ['id' => $quote['artist']->id, 'name' => $quote['artist']->name, 'unit_price' => $quote['artist_fee']] : null,
+            'artist' => $quote['artist'] ? [
+                'id' => $quote['artist']->id, 'name' => $quote['artist']->name, 'unit_price' => $quote['artist_fee'],
+                'service_id' => $quote['artist_service']?->id,
+                'service_name' => $quote['artist_service']?->name,
+                'service_reference' => $quote['artist_service']?->slug,
+            ] : null,
             'subtotal' => $quote['subtotal'],
             'package_fee' => $quote['package_fee'],
             'service_fee' => $quote['service_fee'],
             'artist_fee' => $quote['artist_fee'],
             'delivery_fee' => $quote['delivery_fee'],
+            'bundle_delivery_fee' => $quote['bundle_delivery_fee'],
+            'service_delivery_fee' => $quote['service_delivery_fee'],
             'total' => $quote['total'],
         ]);
     }

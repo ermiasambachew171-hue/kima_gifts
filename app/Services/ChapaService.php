@@ -10,6 +10,7 @@ use App\Exceptions\PaymentVerificationPendingException;
 use App\Models\Order;
 use App\Models\OrderStatusHistory;
 use App\Models\PaymentTransaction;
+use App\Support\StorefrontData;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -712,9 +713,12 @@ class ChapaService
             $invoices[] = ['key' => $order->servicePackage->name, 'value' => number_format((float) $order->service_fee, 2)];
         }
         if ($order->artist) {
-            $invoices[] = ['key' => $order->artist->name, 'value' => number_format((float) $order->artist_fee, 2)];
+            $artistLabel = collect([$order->artist->name, $order->artist_service])->filter()->implode(' · ');
+            $invoices[] = ['key' => $artistLabel, 'value' => number_format((float) $order->artist_fee, 2)];
         }
-        $invoices[] = ['key' => 'Delivery', 'value' => number_format((float) $order->delivery_fee, 2)];
+        [$bundleDelivery, $serviceDelivery] = StorefrontData::deliverySnapshot($order);
+        $invoices[] = ['key' => 'Gift bundle delivery', 'value' => number_format($bundleDelivery, 2)];
+        $invoices[] = ['key' => 'Service tier delivery / equipment', 'value' => number_format($serviceDelivery, 2)];
 
         return $invoices;
     }

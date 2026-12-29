@@ -4,12 +4,22 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SurprisePackage extends Model
 {
     protected $guarded = ['id'];
+
+    protected static function booted(): void
+    {
+        static::saving(function (SurprisePackage $package): void {
+            if (! $package->requiresArtist()) {
+                $package->default_artist_service_id = null;
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -20,7 +30,14 @@ class SurprisePackage extends Model
             'is_active' => 'boolean',
             'price_etb' => 'decimal:2',
             'price_usd' => 'decimal:2',
+            'delivery_fee_etb' => 'decimal:2',
+            'delivery_fee_usd' => 'decimal:2',
         ];
+    }
+
+    public function defaultArtistService(): BelongsTo
+    {
+        return $this->belongsTo(ArtistService::class, 'default_artist_service_id');
     }
 
     public function orders(): HasMany

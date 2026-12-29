@@ -1,7 +1,7 @@
 import { computed, reactive, watch } from 'vue';
 import type { CartConfig, CartItem, Currency, Product, SurprisePackage } from '@/Types';
 import { cartSubtotal, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
-import { allOccasionCollections, allPackages, allProducts, artists, canonicalCatalogProduct, canonicalProduct, pageProps } from '@/Lib/data';
+import { allOccasionCollections, allPackages, allProducts, artistServiceOffer, artistServiceSelection, artists, canonicalCatalogProduct, canonicalProduct, pageProps } from '@/Lib/data';
 import { normalizeOptionSelection, normalizePresetOptions } from '@/Lib/options';
 import { tierRequiresArtist } from '@/Lib/selection';
 import { previewMode } from '@/Lib/environment';
@@ -32,7 +32,7 @@ function readStorage<T>(key: string, fallback: T): T {
 }
 
 function emptySurpriseConfig(): CartConfig {
-    return { checkoutMode: null, packageSlug: null, servicePackageSlug: null, occasionSlug: null, artistId: null, artistService: null, deliveryDate: null };
+    return { checkoutMode: null, packageSlug: null, servicePackageSlug: null, occasionSlug: null, artistId: null, artistServiceId: null, artistService: null, deliveryDate: null };
 }
 
 function validStoredDate(value: unknown): value is string {
@@ -60,6 +60,7 @@ function readSurpriseConfig(): CartConfig {
         servicePackageSlug: stored.servicePackageSlug,
         occasionSlug: stored.occasionSlug,
         artistId: validId(stored.artistId) ? stored.artistId : null,
+        artistServiceId: validId(stored.artistServiceId) ? stored.artistServiceId : null,
         artistService: typeof stored.artistService === 'string' && stored.artistService.length <= 190 ? stored.artistService : null,
         deliveryDate: fallback.deliveryDate,
     };
@@ -180,10 +181,26 @@ export function useShop() {
 
         const artist = artists().find((item) => item.id === state.config.artistId);
         if (!tierRequiresArtist(tier) || !artist || !artist.available
-            || !occasion.artistIds?.includes(artist.id)
-            || !artist.services.includes(state.config.artistService ?? '')) {
+            || !occasion.artistIds?.includes(artist.id)) {
             state.config.artistId = null;
+            state.config.artistServiceId = null;
             state.config.artistService = null;
+        } else {
+            const hasSavedService = state.config.artistServiceId !== null || !!state.config.artistService;
+            const savedOffer = artistServiceSelection(artist, state.config.artistServiceId, state.config.artistService);
+            const defaultOffer = artistServiceOffer(artist,
+                tier.defaultArtistService?.id ?? tier.defaultArtistService?.name ?? null);
+            if (savedOffer) {
+                // Canonicalize valid legacy name/slug-only carts to the stable ID.
+                state.config.artistServiceId = savedOffer.serviceId;
+                state.config.artistService = savedOffer.name;
+            } else if (!hasSavedService) {
+                state.config.artistServiceId = defaultOffer?.serviceId ?? null;
+                state.config.artistService = defaultOffer?.name ?? null;
+            }
+            // Keep an invalid saved ID/name pair intact for explicit review.
+            // Neither restoration nor mounting may silently substitute a
+            // different priced service and change the customer's total.
         }
     }
 
@@ -218,19 +235,28 @@ export function useShop() {
         const occasion = selectedOccasion();
         const selected = artists().find((item) => item.id === state.config.artistId);
         if (!tierRequiresArtist(tier) || !selected || !selected.available
-            || !occasion?.artistIds?.includes(selected.id)
-            || !selected.services.includes(state.config.artistService ?? '')) return 0;
-        return state.currency === 'USD' ? selected.feeUsd : selected.feeEtb;
+            || !occasion?.artistIds?.includes(selected.id)) return 0;
+        const offer = artistServiceSelection(selected, state.config.artistServiceId, state.config.artistService);
+        return offer ? state.currency === 'USD' ? offer.priceUsd : offer.priceEtb : 0;
     });
-    const deliveryFee = computed(() => {
+    const validDeliverySelection = computed(() => {
         const bundle = selectedBundle();
         const tier = selectedTier();
         const occasion = selectedOccasion();
-        return state.config.checkoutMode === 'occasion_bundle' && bundle && tier && occasion
-            && occasion.packageIds?.includes(bundle.id)
-            ? state.currency === 'USD' ? 2 : 100
-            : 0;
+        return state.config.checkoutMode === 'occasion_bundle' && !!bundle && !!tier && !!occasion
+            && !!occasion.packageIds?.includes(bundle.id);
     });
+    const bundleDeliveryFee = computed(() => {
+        const bundle = selectedBundle();
+        if (!validDeliverySelection.value || !bundle) return 0;
+        return state.currency === 'USD' ? bundle.deliveryFeeUsd : bundle.deliveryFeeEtb;
+    });
+    const serviceDeliveryFee = computed(() => {
+        const tier = selectedTier();
+        if (!validDeliverySelection.value || !tier) return 0;
+        return state.currency === 'USD' ? tier.deliveryFeeUsd : tier.deliveryFeeEtb;
+    });
+    const deliveryFee = computed(() => bundleDeliveryFee.value + serviceDeliveryFee.value);
     const total = computed(() => subtotal.value + packageFee.value + serviceFee.value + artistFee.value + deliveryFee.value);
 
     function bagQuantity(productId: number, exceptKey?: string): number {
@@ -384,6 +410,7 @@ export function useShop() {
 
     function removeArtist(): void {
         state.config.artistId = null;
+        state.config.artistServiceId = null;
         state.config.artistService = null;
     }
 
@@ -438,6 +465,8 @@ export function useShop() {
         serviceFee,
         artistFee,
         deliveryFee,
+        bundleDeliveryFee,
+        serviceDeliveryFee,
         total,
         addItem,
         updateQuantity,

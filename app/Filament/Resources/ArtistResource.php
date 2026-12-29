@@ -11,9 +11,8 @@ use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\FileUpload;
-use Filament\Forms\Components\KeyValue;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -25,6 +24,7 @@ use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use UnitEnum;
 
@@ -53,22 +53,29 @@ class ArtistResource extends Resource
                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])
                     ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'artists')),
                 TextInput::make('preview_video_url')->url()->maxLength(255),
-                TagsInput::make('available_services')->required()->columnSpanFull(),
             ]),
-            Section::make('Amharic storefront translation')->description('Optional customer-facing translation. Blank fields fall back to English.')
+            Section::make('Individually priced services')
+                ->description('Choose reusable services from Artist Services, then set this artist’s own ETB and USD price for each. Live performances, greetings, handovers, and appearances can therefore have different prices. The former shared participation fee is not used for new quotes.')
+                ->schema([
+                    Repeater::make('serviceOffers')->relationship()->collapsible()->addActionLabel('Add priced service')
+                        ->minItems(1)->required()->columns(2)->columnSpanFull()
+                        ->schema([
+                            Select::make('artist_service_id')->label('Service')
+                                ->relationship('service', 'name', fn (Builder $query): Builder => $query->active()->orderBy('sort_order')->orderBy('name'))
+                                ->searchable()->preload()->required()->distinct()->columnSpanFull(),
+                            TextInput::make('price_etb')->label('Price (ETB)')->numeric()->minValue(0)->default(0)->required(),
+                            TextInput::make('price_usd')->label('Price (USD)')->numeric()->minValue(0)->default(0)->required(),
+                            TextInput::make('sort_order')->integer()->minValue(0)->default(0)->required(),
+                            Toggle::make('is_active')->label('Offered for new bookings')->default(true)->required(),
+                        ]),
+                ]),
+            Section::make('Amharic storefront translation')->description('Optional artist-profile translation. Service-name translations are managed once in Artist Services. Blank fields fall back to English.')
                 ->schema([
                     TextInput::make('name_am')->label('Name (Amharic)'),
                     TextInput::make('stage_name_am')->label('Stage name (Amharic)'),
                     Textarea::make('bio_am')->label('Biography (Amharic)')->rows(5)->columnSpanFull(),
-                    KeyValue::make('available_services_am')->label('Available services (Amharic)')
-                        ->keyLabel('Exact English service')->valueLabel('Amharic translation')
-                        ->addActionLabel('Add service translation')
-                        ->helperText('Keys must exactly match the English available services. The canonical service is still sent for booking validation.')
-                        ->columnSpanFull(),
                 ])->columns(2)->collapsible(),
             Section::make('Booking')->columns(2)->schema([
-                TextInput::make('participation_fee_etb')->numeric()->minValue(0)->required(),
-                TextInput::make('participation_fee_usd')->numeric()->minValue(0)->required(),
                 Toggle::make('is_available')->default(true),
                 Toggle::make('is_featured')->default(false),
             ]),
@@ -82,8 +89,7 @@ class ArtistResource extends Resource
                 ->getStateUsing(fn (Artist $record): ?string => Media::url($record->avatar_path)),
             TextColumn::make('name')->searchable()->sortable()->description(fn (Artist $record): ?string => $record->stage_name),
             TextColumn::make('role_type')->badge()->formatStateUsing(fn (string $state): string => ucfirst($state)),
-            TextColumn::make('participation_fee_etb')->money('ETB')->sortable(),
-            TextColumn::make('participation_fee_usd')->money('USD')->toggleable(),
+            TextColumn::make('service_offers_count')->counts('serviceOffers')->label('Priced services')->sortable(),
             IconColumn::make('is_available')->boolean(),
             IconColumn::make('is_featured')->boolean()->toggleable(),
         ])->filters([TernaryFilter::make('is_available'), TernaryFilter::make('is_featured')])

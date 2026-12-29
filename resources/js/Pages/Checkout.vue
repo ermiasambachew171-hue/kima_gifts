@@ -17,7 +17,7 @@ import { formatMoney } from '@/Lib/pricing';
 import { tomorrowStoreDateInput } from '@/Lib/dateLocale';
 import { occasionExtrasError, selectionConfigurationError, tierRequiresArtist } from '@/Lib/selection';
 import {
-    allOccasionCollections, allPackages, artists, artistServiceLabel, canonicalProduct,
+    allOccasionCollections, allPackages, artists, artistServiceLabel, artistServiceSelection, canonicalProduct,
     localizedProduct, occasionPackageServiceLabel, pageProps,
 } from '@/Lib/data';
 import { navigate, previewMode } from '@/Lib/environment';
@@ -94,12 +94,14 @@ interface QuoteResponse {
     occasion: { id: number; slug: string; name: string };
     package: { id: number; name: string; unit_price: number };
     service_package: { id: number; name: string; unit_price: number };
-    artist: { id: number; name: string; unit_price: number } | null;
+    artist: { id: number; name: string; service_id: number; service_name: string; service_reference?: string; unit_price: number } | null;
     subtotal: number;
     package_fee: number;
     service_fee: number;
     artist_fee: number;
     delivery_fee: number;
+    bundle_delivery_fee: number;
+    service_delivery_fee: number;
     total: number;
     items: Array<{
         product_id: number;
@@ -127,7 +129,8 @@ const paymentButtonLabel = computed(() => previewMode ? t('Explore Demo Tracking
 const {
     state, itemCount, selectionCount,
     subtotal: estimatedSubtotal, packageFee: estimatedPackageFee, serviceFee: estimatedServiceFee,
-    artistFee: estimatedArtistFee, deliveryFee: estimatedDeliveryFee, total: estimatedTotal,
+    artistFee: estimatedArtistFee, bundleDeliveryFee: estimatedBundleDeliveryFee,
+    serviceDeliveryFee: estimatedServiceDeliveryFee, total: estimatedTotal,
     unitPrice, removeItem, removePackage, removeArtist, clearCart, setCurrency,
 } = useShop();
 
@@ -137,6 +140,9 @@ const selectedOccasion = computed(() => allOccasionCollections().find((occasion)
 const selectedPackage = computed(() => allPackages().find((item) => item.slug === state.config.packageSlug && item.type === 'gift_bundle'));
 const selectedServicePackage = computed(() => allPackages().find((item) => item.slug === state.config.servicePackageSlug && item.type === 'service_tier'));
 const selectedArtist = computed(() => artists().find((item) => item.id === state.config.artistId));
+const selectedServiceOffer = computed(() => selectedArtist.value
+    ? artistServiceSelection(selectedArtist.value, state.config.artistServiceId, state.config.artistService)
+    : undefined);
 const artistRequired = computed(() => tierRequiresArtist(selectedServicePackage.value));
 const reviewHref = computed(() => selectedOccasion.value ? `/occasions/${selectedOccasion.value.slug}` : '/#occasions');
 
@@ -232,7 +238,8 @@ const quoteBody = computed(() => ({
     service_package_slug: state.config.servicePackageSlug,
     occasion_slug: state.config.occasionSlug,
     artist_id: artistRequired.value ? state.config.artistId : null,
-    artist_service: artistRequired.value ? state.config.artistService : null,
+    artist_service_id: artistRequired.value ? state.config.artistServiceId ?? selectedServiceOffer.value?.serviceId ?? null : null,
+    artist_service: artistRequired.value ? selectedServiceOffer.value?.name ?? state.config.artistService : null,
     delivery: { date: state.config.deliveryDate },
 }));
 const quoteKey = computed(() => JSON.stringify(quoteBody.value));
@@ -242,7 +249,8 @@ const subtotal = computed(() => quoteCurrent.value ? serverQuote.value!.subtotal
 const packageFee = computed(() => quoteCurrent.value ? serverQuote.value!.packageFee : estimatedPackageFee.value);
 const serviceFee = computed(() => quoteCurrent.value ? serverQuote.value!.serviceFee : estimatedServiceFee.value);
 const artistFee = computed(() => quoteCurrent.value ? serverQuote.value!.artistFee : estimatedArtistFee.value);
-const deliveryFee = computed(() => quoteCurrent.value ? serverQuote.value!.deliveryFee : estimatedDeliveryFee.value);
+const bundleDeliveryFee = computed(() => quoteCurrent.value ? serverQuote.value!.bundleDeliveryFee : estimatedBundleDeliveryFee.value);
+const serviceDeliveryFee = computed(() => quoteCurrent.value ? serverQuote.value!.serviceDeliveryFee : estimatedServiceDeliveryFee.value);
 const total = computed(() => quoteCurrent.value ? serverQuote.value!.total : estimatedTotal.value);
 
 const countryOptions: SelectOption[] = ['Ethiopia', 'United States', 'Canada', 'United Kingdom', 'Germany', 'United Arab Emirates', 'Australia', 'Other'].map((value) => ({ label: value, value }));
@@ -269,6 +277,8 @@ function validateQuoteLines(result: QuoteResponse): number[] {
         || String(result.package.id) !== String(selectedPackage.value?.id)
         || String(result.service_package.id) !== String(selectedServicePackage.value?.id)
         || (result.artist?.id ?? null) !== (artistRequired.value ? state.config.artistId : null)
+        || (result.artist?.service_id ?? null) !== (artistRequired.value ? selectedServiceOffer.value?.serviceId ?? state.config.artistServiceId : null)
+        || (result.artist?.service_name ?? null) !== (artistRequired.value ? selectedServiceOffer.value?.name ?? state.config.artistService : null)
         || result.items.length !== lines.length) {
         throw new Error(t('The server returned a different occasion selection. Review your bundle and try again.'));
     }
@@ -317,6 +327,8 @@ async function refreshQuote(): Promise<boolean> {
             serviceFee: Number(result.service_fee),
             artistFee: Number(result.artist_fee),
             deliveryFee: Number(result.delivery_fee),
+            bundleDeliveryFee: Number(result.bundle_delivery_fee),
+            serviceDeliveryFee: Number(result.service_delivery_fee),
             total: Number(result.total),
         };
         serverItemTotals.value = itemTotals;
@@ -417,7 +429,8 @@ function payload() {
         service_package_slug: state.config.servicePackageSlug,
         occasion_slug: state.config.occasionSlug,
         artist_id: artistRequired.value ? state.config.artistId : null,
-        artist_service: artistRequired.value ? state.config.artistService : null,
+        artist_service_id: artistRequired.value ? state.config.artistServiceId ?? selectedServiceOffer.value?.serviceId ?? null : null,
+        artist_service: artistRequired.value ? selectedServiceOffer.value?.name ?? state.config.artistService : null,
     };
 }
 function handleBagCleared(): void {
@@ -428,6 +441,7 @@ function handleBagCleared(): void {
 function removeServiceTier(): void {
     state.config.servicePackageSlug = null;
     state.config.artistId = null;
+    state.config.artistServiceId = null;
     state.config.artistService = null;
 }
 
@@ -539,7 +553,7 @@ async function submitOrder(): Promise<void> {
 
                     <section v-if="selectedServicePackage" class="rounded-xl border border-gold/25 bg-gold/5 p-3" aria-labelledby="checkout-service-heading"><div class="flex items-start justify-between gap-3"><div><p id="checkout-service-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-gold-dark">{{ t('Surprise service tier') }}</p><h3 class="mt-1 text-sm font-bold text-emerald-dark">{{ selectedServicePackage.name }}</h3></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-bold text-emerald-dark">{{ formatMoney(serviceFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" @click="removeServiceTier">{{ t('Remove tier') }}</button></div></div><p class="mt-1 text-[10px] leading-4 text-charcoal/45">{{ artistRequired ? t('Listed services are included. The required artist participation fee is separate.') : t('Standard is delivery-person-only. No artist is selected or charged.') }}</p><ul class="mt-2 grid gap-1 text-[10px] leading-4 text-charcoal/55"><li v-for="service in selectedServicePackage.occasionServices" :key="service"><IconLabel icon="check" /> {{ occasionPackageServiceLabel(selectedServicePackage, service) }}</li></ul></section>
 
-                    <section v-if="selectedArtist && artistRequired" class="rounded-xl border border-charcoal/10 bg-cream/55 p-3" aria-labelledby="checkout-artist-heading"><div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">{{ t('Assigned occasion artist') }}</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" @click="removeArtist">{{ t('Remove artist') }}</button></div></div><dl class="mt-3 space-y-1.5 border-t border-charcoal/10 pt-2 text-[11px] leading-4"><div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">{{ t('Service') }}</dt><dd class="min-w-0 break-words font-semibold text-charcoal/70">{{ state.config.artistService ? artistServiceLabel(selectedArtist, state.config.artistService) : t('Service required') }}</dd></div><div v-if="form.deliveryDate" class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">{{ t('Date') }}</dt><dd class="text-charcoal/70">{{ formatDisplayDate(form.deliveryDate) }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div></dl><AppLink :href="reviewHref" class="mt-3 inline-block text-[10px] font-bold text-gold-dark underline underline-offset-4"><IconLabel :text="t('Change artist, service, or bundle →')" icon="arrow-right" /></AppLink></section>
+                    <section v-if="selectedArtist && artistRequired" class="rounded-xl border border-charcoal/10 bg-cream/55 p-3" aria-labelledby="checkout-artist-heading"><div class="flex items-center gap-3"><img :src="selectedArtist.avatar" :alt="selectedArtist.name" class="h-12 w-12 shrink-0 rounded-lg object-cover" /><div class="min-w-0 flex-1"><p id="checkout-artist-heading" class="text-[10px] font-bold uppercase tracking-wider text-gold-dark">{{ t('Assigned occasion artist') }}</p><p class="mt-0.5 text-xs font-bold text-emerald-dark">{{ selectedArtist.name }}</p></div><div class="flex shrink-0 flex-col items-end gap-2"><span class="text-[11px] font-semibold text-emerald-dark">{{ formatMoney(artistFee, state.currency) }}</span><button type="button" class="text-[10px] font-bold text-red-700 underline underline-offset-4" @click="removeArtist">{{ t('Remove artist') }}</button></div></div><dl class="mt-3 space-y-1.5 border-t border-charcoal/10 pt-2 text-[11px] leading-4"><div class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">{{ t('Service') }}</dt><dd class="min-w-0 break-words font-semibold text-charcoal/70">{{ selectedServiceOffer ? artistServiceLabel(selectedArtist, selectedServiceOffer.name) : t('Service required') }}</dd></div><div v-if="form.deliveryDate" class="grid grid-cols-[80px_minmax(0,1fr)] gap-2"><dt class="text-charcoal/45">{{ t('Date') }}</dt><dd class="text-charcoal/70">{{ formatDisplayDate(form.deliveryDate) }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div></dl><AppLink :href="reviewHref" class="mt-3 inline-block text-[10px] font-bold text-gold-dark underline underline-offset-4"><IconLabel :text="t('Change artist, service, or bundle →')" icon="arrow-right" /></AppLink></section>
 
                     <section v-if="hasDeliveryDetails" class="rounded-xl border border-charcoal/10 p-3" aria-labelledby="checkout-delivery-heading"><h3 id="checkout-delivery-heading" class="text-[10px] font-bold uppercase tracking-[.16em] text-charcoal/40">{{ t('Delivery & other information') }}</h3><dl class="mt-2 space-y-2 text-[11px] leading-[1.45]"><div v-if="form.recipientName || form.recipientPhone" class="summary-detail"><dt>{{ t('Recipient') }}</dt><dd>{{ form.recipientName }}<span v-if="form.recipientPhone">{{ form.recipientName ? ' · ' : '' }}{{ form.recipientPhone }}</span></dd></div><div v-if="form.address || form.landmark" class="summary-detail"><dt>{{ t('Address') }}</dt><dd>{{ [form.address, form.subCity, t(form.deliveryCity)].filter(Boolean).join(', ') }}<span v-if="form.landmark" class="mt-0.5 block text-charcoal/45">{{ t('Near {landmark}', { landmark: form.landmark }) }}</span></dd></div><div v-if="form.deliveryDate || form.deliveryTimeWindow" class="summary-detail"><dt>{{ t('When') }}</dt><dd>{{ form.deliveryDate ? formatDisplayDate(form.deliveryDate) : t('Date not chosen') }}<span v-if="form.deliveryTimeWindow"> · {{ form.deliveryTimeWindow }}</span></dd></div><div v-if="form.isAnonymous" class="summary-detail"><dt>{{ t('Sender') }}</dt><dd>{{ t('Send anonymously') }}</dd></div><div v-if="form.alternatePhone" class="summary-detail"><dt>{{ t('Alternate') }}</dt><dd>{{ form.alternatePhone }}</dd></div><div v-if="form.recipientEmail" class="summary-detail"><dt>{{ t('Email') }}</dt><dd class="break-all">{{ form.recipientEmail }}</dd></div><div v-if="form.deliveryInstructions" class="summary-detail"><dt>{{ t('Instructions') }}</dt><dd class="whitespace-pre-wrap">{{ form.deliveryInstructions }}</dd></div></dl><blockquote v-if="form.giftMessage" class="mt-3 rounded-lg bg-gold/5 p-3 text-[11px] leading-5 text-charcoal/65"><span class="mb-1 block text-[9px] font-bold uppercase tracking-wider text-gold-dark">{{ t('Gift message') }}</span><p class="whitespace-pre-wrap break-words font-display text-base italic">“{{ form.giftMessage }}”</p></blockquote></section>
                     <div v-if="!selectionCount" class="rounded-lg bg-cream/60 p-4 text-center text-xs leading-5 text-charcoal/50"><p>{{ t('Choose an occasion, preconfigured gift bundle, and service tier before checkout.') }}</p><div class="mt-3 flex flex-wrap justify-center gap-3"><AppLink href="/products" class="font-bold text-gold-dark underline underline-offset-4">{{ t('Explore gifts') }}</AppLink><AppLink href="/#occasions" class="font-bold text-gold-dark underline underline-offset-4">{{ t('Choose an occasion') }}</AppLink></div></div>
@@ -548,7 +562,7 @@ async function submitOrder(): Promise<void> {
                 <ClearBagButton v-if="selectionCount" class="mt-4 flex justify-end" @cleared="handleBagCleared" />
                 <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="configurationError ? 'bg-red-50 text-red-700' : quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span><IconLabel :text="configurationError ? t('Selection needs attention') : quoting ? t('Updating exact server total…') : quoteCurrent ? t('✓ Server-verified total') : previewMode ? t('Preview estimate') : t('Estimated until server quote arrives')" /></span><span>{{ state.currency }}</span></div>
                 <p v-if="configurationError" class="field-error mt-3" role="alert">{{ t(configurationError) }} <AppLink :href="reviewHref" class="font-bold underline">{{ t('Review selection') }}</AppLink></p><p v-else-if="quoteError" class="field-error mt-3" role="alert">{{ serverMessage(quoteError) }}</p>
-                <div class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>{{ t('Gifts subtotal ({count})', { count: itemCount }) }}</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Gift bundle total') }}</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedServicePackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Surprise tier total') }}</span><span>{{ formatMoney(serviceFee, state.currency) }}</span></div><div v-if="selectedArtist && artistRequired" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Artist total') }}</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div class="flex justify-between text-charcoal/55"><span>{{ t('Delivery') }}</span><span>{{ formatMoney(deliveryFee, state.currency) }}</span></div></div>
+                <div class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>{{ t('Gifts subtotal ({count})', { count: itemCount }) }}</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Gift bundle total') }}</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedServicePackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Surprise tier total') }}</span><span>{{ formatMoney(serviceFee, state.currency) }}</span></div><div v-if="selectedArtist && artistRequired" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Artist service total') }}</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Bundle delivery') }}</span><span>{{ formatMoney(bundleDeliveryFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Tier delivery / equipment') }}</span><span>{{ formatMoney(serviceDeliveryFee, state.currency) }}</span></div></div>
                 <div class="mt-4 flex items-end justify-between border-t border-charcoal/10 pt-4"><div><span class="text-sm font-bold text-emerald-dark">{{ t('Selection total') }}</span><p class="mt-1 text-[10px] text-charcoal/40">{{ t('Gifts, bundle, tier, required artist, and delivery') }}</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div>
                 <div class="mt-4 flex items-center justify-center gap-2 rounded-lg bg-cream/60 py-2.5 text-[10px] font-semibold text-charcoal/50"><span class="text-emerald"><IconLabel icon="diamond" /></span>{{ demoPayment ? t('Local simulator · never a real charge') : t('SSL secured · Chapa encrypted checkout') }}</div>
             </aside>

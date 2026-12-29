@@ -13,7 +13,9 @@ vi.mock('gsap', () => ({ default: { registerPlugin: vi.fn(), context: (callback:
 vi.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
 
 import Checkout from '../../resources/js/Pages/Checkout.vue';
-import { demoProducts } from '../../resources/js/Data/demo';
+import { demoArtists, demoProducts } from '../../resources/js/Data/demo';
+import { allPackages, artistServiceSelection } from '../../resources/js/Lib/data';
+import { formatMoney } from '../../resources/js/Lib/pricing';
 import { setPageProps } from '../../resources/js/Lib/page';
 import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
 import { catalogPackages, catalogProducts, completeConfig, installCatalog, requiredOptions } from './helpers';
@@ -79,19 +81,34 @@ function quoteResponse(currency: 'ETB' | 'USD' = 'ETB', overrides: Record<string
         package_item_id: item.packageItemId ?? null,
     }));
     const subtotal = items.reduce((sum, item) => sum + Number(item.total), 0);
-    const packageFee = currency === 'ETB' ? 1000 : 18;
-    const serviceFee = currency === 'ETB' ? 500 : 9;
-    const artist = shop.state.config.artistId ? { id: shop.state.config.artistId, name: 'Teddy Afa', unit_price: currency === 'ETB' ? 3500 : 63 } : null;
-    const artistFee = artist ? (currency === 'ETB' ? 3500 : 63) : 0;
-    const deliveryFee = currency === 'ETB' ? 100 : 2;
+    const bundle = allPackages().find((item) => item.slug === shop.state.config.packageSlug)!;
+    const tier = allPackages().find((item) => item.slug === shop.state.config.servicePackageSlug)!;
+    const selectedArtist = demoArtists.find((item) => item.id === shop.state.config.artistId);
+    const offer = selectedArtist ? artistServiceSelection(
+        selectedArtist, shop.state.config.artistServiceId, shop.state.config.artistService,
+    ) : undefined;
+    const money = (record: typeof bundle, kind: 'price' | 'delivery') => currency === 'ETB'
+        ? kind === 'price' ? record.priceEtb : record.deliveryFeeEtb
+        : kind === 'price' ? record.priceUsd : record.deliveryFeeUsd;
+    const packageFee = money(bundle, 'price');
+    const serviceFee = money(tier, 'price');
+    const artistFee = offer ? currency === 'ETB' ? offer.priceEtb : offer.priceUsd : 0;
+    const bundleDeliveryFee = money(bundle, 'delivery');
+    const serviceDeliveryFee = money(tier, 'delivery');
+    const deliveryFee = bundleDeliveryFee + serviceDeliveryFee;
+    const artist = selectedArtist && offer ? {
+        id: selectedArtist.id, name: selectedArtist.name, unit_price: artistFee,
+        service_id: offer.serviceId, service_name: offer.name, service_reference: offer.reference ?? null,
+    } : null;
     return jsonResponse({
         currency,
         occasion: { id: 101, slug: 'gena', name: 'Gena / Christmas' },
-        package: { id: 202, name: 'Gena / Christmas Gold Bundle', unit_price: packageFee },
-        service_package: { id: shop.state.config.servicePackageSlug === 'standard-surprise' ? 1 : 2, name: 'Standard Surprise', unit_price: serviceFee },
+        package: { id: bundle.id, name: bundle.name, unit_price: packageFee },
+        service_package: { id: tier.id, name: tier.name, unit_price: serviceFee },
         artist,
         subtotal, package_fee: packageFee, service_fee: serviceFee, artist_fee: artistFee,
-        delivery_fee: deliveryFee, total: subtotal + packageFee + serviceFee + artistFee + deliveryFee,
+        delivery_fee: deliveryFee, bundle_delivery_fee: bundleDeliveryFee, service_delivery_fee: serviceDeliveryFee,
+        total: subtotal + packageFee + serviceFee + artistFee + deliveryFee,
         items,
         ...overrides,
     });
@@ -305,16 +322,63 @@ describe('production occasion checkout server quotes', () => {
             delivery: { address: '24 Valid Avenue', sub_city: 'Bole', landmark: 'Valid Landmark', date: deliveryDate, time_window: '10:00 - 12:00', instructions: 'Call on arrival.' },
             gift_message: 'A complete gift message.', is_anonymous: true,
             items: [{ product_id: 106, quantity: 2, options: {} }],
-            artist_id: null, artist_service: null,
+            artist_id: null, artist_service_id: null, artist_service: null,
         });
         expect(payload).not.toHaveProperty('addon_ids');
         expect(payload).not.toHaveProperty('addons_fee');
     });
 
+    it('re-quotes an individual artist service and submits the same stable selection', async () => {
+        const { shop, deliveryDate } = selectStandard(true);
+        shop.state.config = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1, artistServiceId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+
+        expect(deferredQuotes[0]!.body).toMatchObject({
+            artist_id: 1, artist_service_id: 1, artist_service: 'Live Song Performance',
+        });
+        const liveSongTotal = shop.total.value;
+        await resolveQuote();
+        expect(host.querySelector('aside')!.textContent).toContain(formatMoney(liveSongTotal, 'ETB'));
+        expect(host.querySelector('aside')!.textContent).toContain(formatMoney(3500, 'ETB'));
+
+        shop.state.config.artistServiceId = 2;
+        shop.state.config.artistService = 'Personal Greeting & Gift Handover';
+        await vi.advanceTimersByTimeAsync(250);
+        await flush();
+        expect(deferredQuotes).toHaveLength(2);
+        expect(deferredQuotes[1]!.body).toMatchObject({
+            artist_id: 1, artist_service_id: 2, artist_service: 'Personal Greeting & Gift Handover',
+        });
+        const greetingTotal = shop.total.value;
+        expect(greetingTotal).toBe(liveSongTotal - 2000);
+        await resolveQuote();
+        expect(host.querySelector('aside')!.textContent).toContain(formatMoney(greetingTotal, 'ETB'));
+        expect(host.querySelector('aside')!.textContent).toContain(formatMoney(1500, 'ETB'));
+
+        await reviewValidOrder();
+        const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(false);
+        payment.click();
+        await flush();
+        expect(postMock).toHaveBeenCalledOnce();
+        expect(postMock.mock.calls[0]![1]).toMatchObject({
+            artist_id: 1, artist_service_id: 2, artist_service: 'Personal Greeting & Gift Handover',
+        });
+    });
+
     it('blocks submission when a required VIP artist is removed', async () => {
         const { shop, deliveryDate } = selectStandard(true);
         shop.state.config = completeConfig({
-            servicePackageSlug: 'vip-surprise', artistId: 1,
+            servicePackageSlug: 'vip-surprise', artistId: 1, artistServiceId: 1,
             artistService: 'Live Song Performance', deliveryDate,
         });
         sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));

@@ -6,6 +6,7 @@ use App\Enums\ArtistBookingStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Artist;
+use App\Models\ArtistServiceOffer;
 use App\Models\Occasion;
 use App\Models\Order;
 use App\Models\Product;
@@ -102,13 +103,17 @@ class OrderPricing
                     'service_package_id' => $quote['service_package']->id,
                     'artist_id' => $quote['artist']?->id,
                     'artist_booking_status' => $quote['artist'] ? ArtistBookingStatus::Pending : ArtistBookingStatus::NotRequired,
-                    'artist_service' => $quote['artist'] ? $data['artist_service'] : null,
+                    'artist_service' => $quote['artist_service']?->name,
+                    'artist_service_reference' => $quote['artist_service']?->slug,
+                    'artist_service_id' => $quote['artist_service']?->id,
                     'currency' => $quote['currency'],
                     'subtotal' => $quote['subtotal'],
                     'package_fee' => $quote['package_fee'],
                     'service_fee' => $quote['service_fee'],
                     'artist_fee' => $quote['artist_fee'],
                     'delivery_fee' => $quote['delivery_fee'],
+                    'bundle_delivery_fee' => $quote['bundle_delivery_fee'],
+                    'service_delivery_fee' => $quote['service_delivery_fee'],
                     'total_amount' => $quote['total'],
                     'cost_gift_procurement' => $quote['procurement_cost'],
                     'payment_gateway' => $paymentGateway,
@@ -320,11 +325,14 @@ class OrderPricing
             ];
         }
 
-        $artist = $this->resolveArtist($data, $occasion, $servicePackage, $lock);
+        $artistSelection = $this->resolveArtist($data, $occasion, $servicePackage, $lock);
+        $artist = $artistSelection['artist'] ?? null;
         $packageFee = $this->money($package, $currency);
         $serviceFee = $this->money($servicePackage, $currency);
-        $artistFee = $artist ? $this->money($artist, $currency, 'participation_fee_') : 0.0;
-        $deliveryFee = (float) config("kima.delivery_fee.{$currency}");
+        $artistFee = $artistSelection ? $artistSelection['offer']->priceFor($currency) : 0.0;
+        $bundleDeliveryFee = $this->money($package, $currency, 'delivery_fee_');
+        $serviceDeliveryFee = $this->money($servicePackage, $currency, 'delivery_fee_');
+        $deliveryFee = round($bundleDeliveryFee + $serviceDeliveryFee, 2);
         $subtotal = round($subtotal, 2);
 
         return [
@@ -334,11 +342,17 @@ class OrderPricing
             'package' => $package,
             'service_package' => $servicePackage,
             'artist' => $artist,
+            'artist_service' => $artistSelection['service'] ?? null,
+            'artist_service_id' => ($artistSelection['service'] ?? null)?->id,
+            'artist_service_reference' => ($artistSelection['service'] ?? null)?->slug,
+            'artist_service_offer' => $artistSelection['offer'] ?? null,
             'subtotal' => $subtotal,
             'package_fee' => $packageFee,
             'service_fee' => $serviceFee,
             'artist_fee' => $artistFee,
             'delivery_fee' => $deliveryFee,
+            'bundle_delivery_fee' => $bundleDeliveryFee,
+            'service_delivery_fee' => $serviceDeliveryFee,
             'total' => round($subtotal + $packageFee + $serviceFee + $artistFee + $deliveryFee, 2),
             'procurement_cost' => round($procurementCost, 2),
         ];
@@ -406,12 +420,14 @@ class OrderPricing
         return [$this->optionMap($normalized), $optionsTotal];
     }
 
-    private function resolveArtist(array $data, Occasion $occasion, SurprisePackage $tier, bool $lock): ?Artist
+    /** @return array{artist: Artist, service: \App\Models\ArtistService, offer: ArtistServiceOffer}|null */
+    private function resolveArtist(array $data, Occasion $occasion, SurprisePackage $tier, bool $lock): ?array
     {
         $requiresArtist = $tier->requiresArtist();
         $artistId = $data['artist_id'] ?? null;
+        $requestedId = $data['artist_service_id'] ?? null;
         if (! $requiresArtist) {
-            if ($artistId !== null || ($data['artist_service'] ?? null) !== null) {
+            if ($artistId !== null || $requestedId !== null || ($data['artist_service'] ?? null) !== null) {
                 throw ValidationException::withMessages(['artist_id' => 'Standard is delivery-person-only. Remove the artist and artist service from this order.']);
             }
 
@@ -435,12 +451,60 @@ class OrderPricing
         if (! $artist->isAvailableOn($date)) {
             throw ValidationException::withMessages(['artist_id' => 'This artist is unavailable on the selected date.']);
         }
-        if (blank($data['artist_service'] ?? null)
-            || ! in_array($data['artist_service'], $artist->available_services ?? [], true)) {
+
+        if ($requestedId === '') {
+            $requestedId = null;
+        }
+        if ($requestedId !== null && (! is_numeric($requestedId) || (float) $requestedId !== (float) (int) $requestedId || (int) $requestedId < 1)) {
+            throw ValidationException::withMessages(['artist_service_id' => 'Choose a valid service offered by this artist.']);
+        }
+        $requestedId = $requestedId === null ? null : (int) $requestedId;
+        $requested = $data['artist_service'] ?? null;
+        if ($requested !== null && ! is_string($requested)) {
             throw ValidationException::withMessages(['artist_service' => 'Choose a service offered by this artist.']);
         }
+        $requested = trim((string) $requested);
+        $offers = ArtistServiceOffer::query()->with('service')
+            ->where('artist_id', $artist->id)
+            ->where('is_active', true)
+            ->whereHas('service', fn ($query) => $query->active())
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get()
+            ->sortBy([['sort_order', 'asc'], ['id', 'asc']])
+            ->values();
 
-        return $artist;
+        if ($requestedId === null && $requested === '') {
+            $default = $tier->defaultArtistService;
+            if (! $default || ! $default->is_active) {
+                throw ValidationException::withMessages(['artist_service' => 'This tier has no active default artist service. Choose an offered service or ask an administrator to configure the default.']);
+            }
+            $offer = $offers->firstWhere('artist_service_id', $default->id);
+            if (! $offer) {
+                throw ValidationException::withMessages(['artist_service' => 'This artist does not offer the tier default. Choose one of this artist’s available services.']);
+            }
+        } else {
+            // When both fields are present they must identify the same offer;
+            // a valid name cannot be paired with another service's stable ID.
+            $offer = $offers->first(function (ArtistServiceOffer $offer) use ($requestedId, $requested): bool {
+                if ($requestedId !== null && (int) $offer->artist_service_id !== $requestedId) {
+                    return false;
+                }
+                if ($requested !== '') {
+                    $reference = Str::lower($requested);
+                    if (! in_array($reference, [Str::lower((string) $offer->service->name), Str::lower((string) $offer->service->slug)], true)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+        }
+
+        if (! $offer || ! $offer->service) {
+            throw ValidationException::withMessages(['artist_service' => 'Choose an active service offered by this artist; the ID and name must match when both are supplied.']);
+        }
+
+        return ['artist' => $artist, 'service' => $offer->service, 'offer' => $offer];
     }
 
     /** @return array<int, int> */

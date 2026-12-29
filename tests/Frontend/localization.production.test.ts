@@ -237,7 +237,8 @@ describe('production storefront localization', () => {
         setLocale('am');
         setPageProps({ demoOrder: {
             id: 1, orderNumber: 'KG-DEMO-REAL', paymentStatus: 'pending', statusLabel: 'Order Received',
-            currency: 'ETB', subtotal: 100, packageFee: 20, serviceFee: 15, artistFee: 30, deliveryFee: 5, total: 170,
+            currency: 'ETB', subtotal: 100, packageFee: 20, serviceFee: 15, artistFee: 30,
+            deliveryFee: 5, bundleDeliveryFee: 3, serviceDeliveryFee: 2, total: 170,
             occasion: { name: 'Wedding', translations: { am: { name: 'የአስተዳዳደር ዝግጅት' } } },
             items: [{
                 name: 'Red Rose Gift Box', quantity: 1, total: 100, options: ['Flower Count: 24 Roses'],
@@ -282,11 +283,13 @@ describe('production storefront localization', () => {
         setLocale('am');
         setPageProps({ trackingOrder: {
             orderNumber: 'KG-REAL-2', status: 'surprise_arrangement', statusLabel: 'Artist & Surprise Arrangement',
-            paymentStatus: 'paid', paymentMode: 'chapa', currency: 'ETB', total: 170,
+            paymentStatus: 'paid', paymentMode: 'chapa', currency: 'ETB',
+            subtotal: 100, packageFee: 20, serviceFee: 15, artistFee: 30,
+            deliveryFee: 5, bundleDeliveryFee: 3, serviceDeliveryFee: 2, total: 170,
             recipientName: 'Customer Recipient', deliveryCity: 'Addis Ababa', subCity: 'Bole', address: 'Customer Address',
             deliveryDate: '2026-12-18', deliveryTimeWindow: '14:00 - 16:00',
             occasion: 'Wedding', giftBundle: 'Wedding Bundle', serviceTier: 'VIP Surprise',
-            artistName: 'Teddy Afa', artistService: 'Live Song Performance', proofMedia: [], history: [],
+            artistName: 'Teddy Afa', artistService: 'Live Song Performance', artistServiceReference: 'live-song-performance', proofMedia: [], history: [],
             translations: { am: {
                 occasion: 'የአስተዳዳደር ዝግጅት', giftBundle: 'የአስተዳዳደር ጥቅል', serviceTier: 'የአስተዳዳደር ደረጃ',
                 artistName: 'የአስተዳዳደር አርቲስት', artistService: 'የአስተዳዳደር አገልግሎት',

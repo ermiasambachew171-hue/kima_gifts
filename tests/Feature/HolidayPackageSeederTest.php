@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Artist;
+use App\Models\ArtistServiceOffer;
 use App\Models\Occasion;
 use App\Models\Product;
 use App\Models\ProductAttributeOption;
@@ -11,6 +12,7 @@ use App\Support\StorefrontData;
 use Database\Seeders\CatalogSeeder;
 use Database\Seeders\HolidayPackageSeeder;
 use Database\Seeders\OccasionSeeder;
+use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -170,6 +172,72 @@ class HolidayPackageSeederTest extends TestCase
         $this->assertSame(0, $occasion->packages()->count());
     }
 
+    public function test_reseeding_does_not_restore_an_administrator_deleted_offer(): void
+    {
+        $this->seed([RolePermissionSeeder::class, CatalogSeeder::class]);
+        $offer = ArtistServiceOffer::query()->firstOrFail();
+        $serviceId = $offer->artist_service_id;
+        $artistId = $offer->artist_id;
+        $offer->delete();
+
+        $this->seed(CatalogSeeder::class);
+
+        $this->assertDatabaseMissing('artist_service_offers', [
+            'artist_id' => $artistId,
+            'artist_service_id' => $serviceId,
+        ]);
+        $this->assertSame(7, ArtistServiceOffer::query()->count());
+    }
+
+    public function test_reseeding_preserves_dynamic_prices_delivery_fees_and_tier_defaults(): void
+    {
+        $this->seedStarterCatalog();
+
+        $this->assertDatabaseCount('artist_services', 4);
+        $this->assertDatabaseCount('artist_service_offers', 8);
+        foreach (Artist::query()->with('serviceOffers')->get() as $artist) {
+            $this->assertNotEmpty($artist->serviceOffers);
+            foreach ($artist->serviceOffers as $offer) {
+                $this->assertEquals($artist->participation_fee_etb, $offer->price_etb);
+                $this->assertEquals($artist->participation_fee_usd, $offer->price_usd);
+            }
+        }
+        $standard = SurprisePackage::query()->where('slug', 'standard-surprise')->sole();
+        $vip = SurprisePackage::query()->where('slug', 'vip-surprise')->sole();
+        $vvip = SurprisePackage::query()->where('slug', 'vvip-surprise')->sole();
+        $this->assertNull($standard->default_artist_service_id);
+        $this->assertSame('Personal Greeting & Gift Handover', $vip->defaultArtistService->name);
+        $this->assertSame('Live Song Performance', $vvip->defaultArtistService->name);
+        $this->assertEquals(0, $standard->delivery_fee_etb);
+        $this->assertEquals(0, $vip->delivery_fee_usd);
+        $gena = SurprisePackage::query()->where('slug', 'gena-gold-bundle')->sole();
+        $this->assertEquals(100, $gena->delivery_fee_etb);
+        $this->assertEquals(2, $gena->delivery_fee_usd);
+
+        $artist = Artist::query()->where('slug', 'teddy-afa')->sole();
+        $offer = $artist->serviceOffers()->orderBy('id')->firstOrFail();
+        $offer->update(['price_etb' => 4321, 'price_usd' => 43, 'is_active' => false]);
+        $vip->update([
+            'delivery_fee_etb' => 275, 'delivery_fee_usd' => 6,
+            'default_artist_service_id' => $vvip->default_artist_service_id,
+        ]);
+        $gena->update(['delivery_fee_etb' => 175, 'delivery_fee_usd' => 4]);
+
+        $this->seedStarterCatalog();
+
+        $this->assertEquals(4321, $offer->fresh()->price_etb);
+        $this->assertEquals(43, $offer->fresh()->price_usd);
+        $this->assertFalse($offer->fresh()->is_active);
+        $this->assertEquals(275, $vip->fresh()->delivery_fee_etb);
+        $this->assertEquals(6, $vip->fresh()->delivery_fee_usd);
+        $this->assertSame($vvip->default_artist_service_id, $vip->fresh()->default_artist_service_id);
+        $this->assertEquals(175, $gena->fresh()->delivery_fee_etb);
+        $this->assertEquals(4, $gena->fresh()->delivery_fee_usd);
+        $this->assertSame(1, $artist->unavailabilities()
+            ->whereDate('unavailable_date', now()->addDays(3)->toDateString())
+            ->count());
+    }
+
     private function seedStarterCatalog(): void
     {
         $this->seed(CatalogSeeder::class);
@@ -203,6 +271,8 @@ class HolidayPackageSeederTest extends TestCase
             'description' => 'Legacy starter bundle retained for upgrade verification.',
             'price_etb' => $price,
             'price_usd' => 18,
+            'delivery_fee_etb' => 100,
+            'delivery_fee_usd' => 2,
             'occasion_services' => null,
             'is_popular' => true,
             'is_active' => true,
