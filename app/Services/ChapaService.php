@@ -350,12 +350,55 @@ class ChapaService
         $expectedMode = $this->mode();
         $transactionMode = strtolower((string) $transaction->mode);
 
-        if (! hash_equals($transaction->tx_ref, $txRef)
-            || abs($amount - (float) $transaction->amount) > 0.001
-            || abs($amount - (float) $order->total_amount) > 0.001
-            || ! hash_equals($order->currency, $currency)
-            || ! hash_equals($expectedMode, $mode)
-            || ($transactionMode !== '' && ! hash_equals($transactionMode, $mode))) {
+        $referenceMatches = hash_equals((string) $transaction->tx_ref, $txRef);
+        $transactionAmountMatches = abs($amount - (float) $transaction->amount) <= 0.001;
+        $orderAmountMatches = abs($amount - (float) $order->total_amount) <= 0.001;
+        $currencyMatches = hash_equals((string) $order->currency, $currency);
+        $currentModeMatches = hash_equals($expectedMode, $mode);
+        $initializedModeMatches = $transactionMode !== '' && hash_equals($transactionMode, $mode);
+
+        // The initialized mode preserves the environment of an existing attempt
+        // if configuration changes later. The current mode also allows an
+        // administrator to correct a misconfigured environment and reconcile
+        // that attempt. A verified mode matching neither record is still rejected.
+        $modeMatches = $currentModeMatches || $initializedModeMatches;
+        $mismatches = [];
+        if (! $referenceMatches) {
+            $mismatches[] = 'reference';
+        }
+        if (! $transactionAmountMatches) {
+            $mismatches[] = 'transaction_amount';
+        }
+        if (! $orderAmountMatches) {
+            $mismatches[] = 'order_amount';
+        }
+        if (! $currencyMatches) {
+            $mismatches[] = 'currency';
+        }
+        if (! $modeMatches) {
+            $mismatches[] = 'mode';
+        }
+
+        if ($mismatches !== []) {
+            Log::warning('Chapa verification details mismatch', [
+                'order_id' => $order->id,
+                'transaction_id' => $transaction->id,
+                'api_version' => $this->transactionVersion($transaction),
+                'fields' => $mismatches,
+                'expected' => [
+                    'transaction_amount' => (float) $transaction->amount,
+                    'order_amount' => (float) $order->total_amount,
+                    'currency' => (string) $order->currency,
+                    'current_mode' => $expectedMode,
+                    'initialized_mode' => $transactionMode,
+                ],
+                'received' => [
+                    'amount' => $amount,
+                    'currency' => $currency,
+                    'mode' => $mode,
+                ],
+            ]);
+
             throw new PaymentException('Verified transaction details do not match this order.', 422);
         }
     }

@@ -364,6 +364,85 @@ class ChapaPaymentTest extends TestCase
         $this->assertVerificationMismatch('mode', 'live');
     }
 
+    public function test_verification_honors_the_initialized_mode_after_current_configuration_changes(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        config()->set('services.chapa.mode', 'live');
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+    }
+
+    public function test_correcting_the_current_mode_allows_reconciliation_of_an_existing_attempt(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        config()->set('services.chapa.mode', 'live');
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['mode'] = 'live';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('live', $transaction->fresh()->mode);
+    }
+
+    public function test_verified_failure_marks_the_current_order_and_attempt_failed(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['status'] = 'failed';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $failed = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Failed, $failed->payment_status);
+        $this->assertSame(PaymentStatus::Failed, $order->fresh()->payment_status);
+        $this->assertSame('failed', $transaction->fresh()->status);
+    }
+
+    public function test_mismatch_log_identifies_safe_fields_without_logging_references(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['amount'] = '1.00';
+        $verification['data']['currency'] = 'USD';
+        $verification['data']['mode'] = 'live';
+        $verification['data']['tx_ref'] = 'a-different-merchant-reference';
+        Http::fake(['*' => Http::response($verification)]);
+        Log::shouldReceive('warning')->once()->with(
+            'Chapa verification details mismatch',
+            \Mockery::on(function (array $context) use ($order, $transaction): bool {
+                $this->assertSame($order->id, $context['order_id']);
+                $this->assertSame($transaction->id, $context['transaction_id']);
+                $this->assertSame(
+                    ['reference', 'transaction_amount', 'order_amount', 'currency', 'mode'],
+                    $context['fields'],
+                );
+                $this->assertSame(1.0, $context['received']['amount']);
+                $this->assertSame('USD', $context['received']['currency']);
+                $this->assertSame('live', $context['received']['mode']);
+                $this->assertArrayNotHasKey('tx_ref', $context['received']);
+
+                return true;
+            }),
+        );
+
+        try {
+            app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+            $this->fail('Mismatched verification details were accepted.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(422, $exception->httpStatus);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
     private function assertVerificationMismatch(string $field, string $value): void
     {
         [$order, $transaction] = $this->createPaymentAttempt();
@@ -500,6 +579,39 @@ class ChapaPaymentTest extends TestCase
 
         Http::assertNothingSent();
         $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+    }
+
+    public function test_return_reconciles_an_existing_attempt_after_the_mode_is_corrected(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        config()->set('services.chapa.mode', 'live');
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['mode'] = 'live';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number]))
+            ->assertSessionHas('success', 'Payment verified. Your Kima order is confirmed.');
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+    }
+
+    public function test_return_records_a_verified_failed_payment_without_marking_it_paid(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['status'] = 'failed';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->get('/payment/chapa/return?trx_ref='.rawurlencode($transaction->tx_ref))
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number]))
+            ->assertSessionHas('error', 'Payment has not been confirmed. Your order is saved; check its status again or retry securely from the tracking page.');
+
+        $this->assertSame(PaymentStatus::Failed, $order->fresh()->payment_status);
+        $this->assertSame('failed', $transaction->fresh()->status);
     }
 
     public function test_fast_return_with_mismatched_verification_fails_closed_with_order_support_context(): void

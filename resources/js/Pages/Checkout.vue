@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import IconLabel from '@/Components/UI/IconLabel.vue';
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 import { postProtected } from '@/Lib/recaptcha';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
@@ -46,6 +47,57 @@ interface CheckoutForm {
     isAnonymous: boolean;
     agree: boolean;
 }
+
+interface CheckoutErrorMeta {
+    label: string;
+    step: 1 | 2 | 3 | null;
+    fieldId?: string;
+}
+
+const checkoutErrorMeta: Record<string, CheckoutErrorMeta> = {
+    buyerName: { label: 'Sender name', step: 1, fieldId: 'buyer-name' },
+    buyerEmail: { label: 'Sender email', step: 1, fieldId: 'buyer-email' },
+    buyerPhone: { label: 'Sender phone', step: 1, fieldId: 'buyer-phone' },
+    buyerCountry: { label: 'Sender country', step: 1, fieldId: 'buyer-country' },
+    buyerCity: { label: 'Sender city', step: 1, fieldId: 'buyer-city' },
+    recipientName: { label: 'Recipient name', step: 2, fieldId: 'recipient-name' },
+    recipientPhone: { label: 'Recipient phone', step: 2, fieldId: 'recipient-phone' },
+    recipientEmail: { label: 'Recipient email', step: 2, fieldId: 'recipient-email' },
+    alternatePhone: { label: 'Alternate phone', step: 2, fieldId: 'alternate-phone' },
+    deliveryCity: { label: 'Delivery city', step: 2, fieldId: 'delivery-city' },
+    subCity: { label: 'Sub-city / area', step: 2, fieldId: 'sub-city' },
+    address: { label: 'Delivery address', step: 2, fieldId: 'address' },
+    landmark: { label: 'Nearby landmark', step: 2, fieldId: 'landmark' },
+    deliveryDate: { label: 'Delivery date', step: 2, fieldId: 'delivery-date' },
+    deliveryTimeWindow: { label: 'Delivery time window', step: 2, fieldId: 'time-window' },
+    giftMessage: { label: 'Gift message', step: 2, fieldId: 'gift-message' },
+    deliveryInstructions: { label: 'Delivery instructions', step: 2, fieldId: 'instructions' },
+    isAnonymous: { label: 'Sender preference', step: 2, fieldId: 'anonymous' },
+    agree: { label: 'Terms and privacy policy', step: 3, fieldId: 'checkout-agree' },
+    checkout: { label: 'Checkout', step: null },
+    recaptcha_token: { label: 'Secure verification', step: null },
+};
+
+const serverCheckoutFieldMap: Record<string, string> = {
+    'buyer.name': 'buyerName',
+    'buyer.email': 'buyerEmail',
+    'buyer.phone': 'buyerPhone',
+    'buyer.country': 'buyerCountry',
+    'buyer.city': 'buyerCity',
+    'recipient.name': 'recipientName',
+    'recipient.email': 'recipientEmail',
+    'recipient.phone': 'recipientPhone',
+    'recipient.alternate_phone': 'alternatePhone',
+    'delivery.city': 'deliveryCity',
+    'delivery.sub_city': 'subCity',
+    'delivery.address': 'address',
+    'delivery.landmark': 'landmark',
+    'delivery.date': 'deliveryDate',
+    'delivery.time_window': 'deliveryTimeWindow',
+    'delivery.instructions': 'deliveryInstructions',
+    gift_message: 'giftMessage',
+    is_anonymous: 'isAnonymous',
+};
 
 type CheckoutDraft = Partial<Omit<CheckoutForm, 'agree'>>;
 const draftStringFields = [
@@ -181,11 +233,18 @@ watch(step, (current) => {
     }
 }, { immediate: true });
 const errors = ref<Record<string, string>>({});
+const reviewErrors = computed(() => Object.entries(errors.value)
+    .filter(([, message]) => !!message)
+    .map(([key, message]) => ({
+        key,
+        message,
+        label: checkoutErrorMeta[key]?.label ?? key.replace(/[._-]+/g, ' ').replace(/^./, (letter) => letter.toUpperCase()),
+        step: checkoutErrorMeta[key]?.step ?? null,
+    })));
 const submitting = ref(false);
 const initialBuyerMode: 'local' | 'diaspora' = state.currency === 'USD' ? 'diaspora' : 'local';
 const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
 const saveRecipient = ref(true);
-const phoneValidity = reactive({ buyer: false, recipient: false, alternate: true });
 const draft = readCheckoutDraft();
 const account = authenticatedUser.value;
 const accountDefaults = account ? {
@@ -385,18 +444,71 @@ watch(() => state.currency, (currency) => {
     }
 });
 
+function validPhone(value: string, country: CountryCode, required = true): boolean {
+    const phone = value.trim();
+    if (!phone) return !required;
+    try {
+        return parsePhoneNumberFromString(phone, country)?.isValid() ?? false;
+    } catch {
+        return false;
+    }
+}
+
+function focusCheckoutField(key: string): void {
+    const meta = checkoutErrorMeta[key];
+    if (!meta) return;
+    if (meta.step) step.value = meta.step;
+    void nextTick(() => {
+        const field = meta.fieldId ? document.getElementById(meta.fieldId) as HTMLElement | null : null;
+        field?.focus();
+        field?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    });
+}
+
+async function revealReviewErrors(): Promise<void> {
+    await nextTick();
+    if (step.value !== 3 || !reviewErrors.value.length) return;
+    const summary = document.getElementById('checkout-review-errors');
+    summary?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+}
+
+function validationText(value: unknown): string {
+    if (Array.isArray(value)) return value.map(validationText).filter(Boolean).join(' ');
+    return typeof value === 'string' ? value : String(value ?? '');
+}
+
+function applyServerErrors(serverErrors: Record<string, unknown>): void {
+    const next: Record<string, string> = {};
+    const general: string[] = [];
+    for (const [serverKey, value] of Object.entries(serverErrors)) {
+        const message = validationText(value);
+        if (!message) continue;
+        const key = serverCheckoutFieldMap[serverKey]
+            ?? (checkoutErrorMeta[serverKey] ? serverKey : null);
+        if (key) {
+            next[key] = [next[key], message].filter(Boolean).join(' ');
+        } else {
+            general.push(message);
+        }
+    }
+    if (general.length) next.checkout = [...(next.checkout ? [next.checkout] : []), ...general].join(' ');
+    errors.value = next;
+    void revealReviewErrors();
+}
+
 function validateStep(current: number): Record<string, string> {
     const next: Record<string, string> = {};
     if (current === 1) {
         if (!form.buyerName.trim()) next.buyerName = 'Enter the buyer’s full name.';
         if (!/^\S+@\S+\.\S+$/.test(form.buyerEmail)) next.buyerEmail = 'Enter a valid email address.';
-        if (form.buyerPhone.replace(/\D/g, '').length < 9 || !phoneValidity.buyer) next.buyerPhone = 'Enter a valid phone number.';
+        if (!validPhone(form.buyerPhone, buyerPhoneCountry.value as CountryCode)) next.buyerPhone = 'Enter a valid phone number.';
         if (!form.buyerCountry) next.buyerCountry = 'Select your country.';
     }
     if (current === 2) {
         if (!form.recipientName.trim()) next.recipientName = 'Enter the recipient’s full name.';
-        if (form.recipientPhone.replace(/\D/g, '').length < 9 || !phoneValidity.recipient) next.recipientPhone = 'Enter a valid recipient phone number.';
-        if (form.alternatePhone && !phoneValidity.alternate) next.alternatePhone = 'Enter a valid alternate phone number.';
+        if (!validPhone(form.recipientPhone, 'ET')) next.recipientPhone = 'Enter a valid recipient phone number.';
+        if (form.recipientEmail && !/^\S+@\S+\.\S+$/.test(form.recipientEmail)) next.recipientEmail = 'Enter a valid recipient email address.';
+        if (!validPhone(form.alternatePhone, 'ET', false)) next.alternatePhone = 'Enter a valid alternate phone number.';
         if (!form.deliveryCity) next.deliveryCity = 'Choose a delivery city.';
         if (!form.address.trim()) next.address = 'Enter a delivery address or helpful location.';
         if (!form.deliveryDate) next.deliveryDate = 'Choose a delivery date.';
@@ -410,9 +522,12 @@ function validateStep(current: number): Record<string, string> {
 }
 function nextStep(): void {
     errors.value = validateStep(step.value);
-    if (!Object.keys(errors.value).length) {
+    const firstError = Object.keys(errors.value)[0];
+    if (!firstError) {
         step.value = Math.min(3, step.value + 1);
         window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+        focusCheckoutField(firstError);
     }
 }
 function payload() {
@@ -448,7 +563,11 @@ function removeServiceTier(): void {
 async function submitOrder(): Promise<void> {
     errors.value = { ...validateStep(1), ...validateStep(2), ...validateStep(3) };
     if (configurationError.value) errors.value.checkout = configurationError.value;
-    if (Object.keys(errors.value).length || !canSubmit.value) return;
+    if (Object.keys(errors.value).length) {
+        void revealReviewErrors();
+        return;
+    }
+    if (!canSubmit.value) return;
     if (previewMode) {
         sessionStorage.setItem('kima-last-order', JSON.stringify({ ...payload(), order_number: 'KG-DEMO-1001', total: total.value }));
         clearCart();
@@ -466,12 +585,12 @@ async function submitOrder(): Promise<void> {
     if (!quoteAccepted || !quoteCurrent.value) {
         errors.value.checkout = quoteError.value || t('The order changed while its total was being calculated. Please review the updated total and try again.');
         submitting.value = false;
+        void revealReviewErrors();
         return;
     }
     postProtected('checkout', '/checkout', payload(), {
         onError: (serverErrors) => {
-            errors.value = Object.fromEntries(Object.entries(serverErrors).map(([key, value]) => [key, String(value)]));
-            errors.value.checkout = String(Object.values(serverErrors)[0] ?? t('Please review your order details.'));
+            applyServerErrors(serverErrors);
             submitting.value = false;
         },
         onFinish: () => { submitting.value = false; },
@@ -496,7 +615,7 @@ async function submitOrder(): Promise<void> {
                     <div class="grid gap-4 sm:grid-cols-2">
                         <FormField label="Full name" for="buyer-name" required :error="serverMessage(errors.buyerName)" class="sm:col-span-2"><input id="buyer-name" v-model="form.buyerName" class="field" autocomplete="name" :placeholder="t('Your full name')" :readonly="isAuthenticated" /></FormField>
                         <FormField label="Email address" for="buyer-email" required :error="serverMessage(errors.buyerEmail)"><input id="buyer-email" v-model="form.buyerEmail" type="email" class="field" autocomplete="email" placeholder="you@example.com" :readonly="isAuthenticated" /></FormField>
-                        <FormField label="Phone / WhatsApp" for="buyer-phone" required :error="serverMessage(errors.buyerPhone)"><PhoneField id="buyer-phone" v-model="form.buyerPhone" :default-country="buyerPhoneCountry" :required="true" autocomplete="tel" :aria-label="t('Buyer phone or WhatsApp')" @validity="phoneValidity.buyer = $event" /></FormField>
+                        <FormField label="Phone / WhatsApp" for="buyer-phone" required :error="serverMessage(errors.buyerPhone)"><PhoneField id="buyer-phone" v-model="form.buyerPhone" :default-country="buyerPhoneCountry" :required="true" autocomplete="tel" :aria-label="t('Buyer phone or WhatsApp')" /></FormField>
                         <FormField label="Country" for="buyer-country" required :error="serverMessage(errors.buyerCountry)"><AppSelect id="buyer-country" v-model="form.buyerCountry" :options="countryOptions" :disabled="buyerMode === 'local'" placeholder="Select country" /></FormField>
                         <FormField label="City" for="buyer-city" optional><input id="buyer-city" v-model="form.buyerCity" class="field" autocomplete="address-level2" /></FormField>
                     </div>
@@ -509,9 +628,9 @@ async function submitOrder(): Promise<void> {
                     <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">{{ t('Where should the magic happen?') }}</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ t('Recipient and delivery details for this occasion surprise.') }}</p></div>
                     <div class="grid gap-4 sm:grid-cols-2">
                         <FormField label="Recipient’s full name" for="recipient-name" required :error="serverMessage(errors.recipientName)"><input id="recipient-name" v-model="form.recipientName" class="field" autocomplete="off" :placeholder="t('Their full name')" /></FormField>
-                        <FormField label="Recipient’s phone" for="recipient-phone" required :error="serverMessage(errors.recipientPhone)"><PhoneField id="recipient-phone" v-model="form.recipientPhone" default-country="ET" :required="true" :aria-label="t('Recipient phone')" @validity="phoneValidity.recipient = $event" /></FormField>
-                        <FormField label="Recipient’s email" for="recipient-email" optional><input id="recipient-email" v-model="form.recipientEmail" type="email" class="field" autocomplete="off" /></FormField>
-                        <FormField label="Alternate phone" for="alternate-phone" optional :error="serverMessage(errors.alternatePhone)"><PhoneField id="alternate-phone" v-model="form.alternatePhone" default-country="ET" :aria-label="t('Alternate recipient phone')" @validity="phoneValidity.alternate = $event" /></FormField>
+                        <FormField label="Recipient’s phone" for="recipient-phone" required :error="serverMessage(errors.recipientPhone)"><PhoneField id="recipient-phone" v-model="form.recipientPhone" default-country="ET" :required="true" :aria-label="t('Recipient phone')" /></FormField>
+                        <FormField label="Recipient’s email" for="recipient-email" optional :error="serverMessage(errors.recipientEmail)"><input id="recipient-email" v-model="form.recipientEmail" type="email" class="field" autocomplete="off" /></FormField>
+                        <FormField label="Alternate phone" for="alternate-phone" optional :error="serverMessage(errors.alternatePhone)"><PhoneField id="alternate-phone" v-model="form.alternatePhone" default-country="ET" :aria-label="t('Alternate recipient phone')" /></FormField>
                     </div>
                     <label class="mt-3 flex items-center gap-2 text-[11px] text-charcoal/55"><input v-model="saveRecipient" type="checkbox" class="h-4 w-4 accent-[#0d3b2e]" /> {{ t('Save recipient for my next order') }}</label>
                     <div class="my-5 h-px bg-charcoal/10" /><h3 class="mb-4 text-xs font-bold uppercase tracking-[.16em] text-gold-dark">{{ t('Delivery & personal touch') }}</h3>
@@ -537,7 +656,7 @@ async function submitOrder(): Promise<void> {
                     <p v-else-if="isAuthenticated" class="mt-5 rounded-xl bg-emerald/5 px-4 py-3 text-xs leading-5 text-emerald-dark">{{ t('Your order will be attached to {email} and appear in your account history.', { email: authenticatedUser?.email ?? '' }) }}</p>
                     <div v-if="!accountRequired && demoPayment" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4"><h3 class="text-sm font-bold text-emerald-dark">{{ paymentNoticeTitle }}</h3><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ paymentNoticeBody }}</p></div>
                     <div v-else-if="!accountRequired" class="mt-5 rounded-xl border border-gold/30 bg-gold/5 p-4"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald text-lg text-gold"><IconLabel icon="diamond" /></span><div><h3 class="text-sm font-bold text-emerald-dark">{{ t('Pay securely with Chapa') }}</h3><p class="mt-1 text-[11px] leading-5 text-charcoal/50">{{ t('Card, mobile money, or bank transfer on Chapa’s secure checkout.') }}</p></div></div><div class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-charcoal/55"><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('ETB & USD supported') }} <span class="mx-1">·</span><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('Server-verified payment') }}</div></div>
-                    <label v-if="!accountRequired" class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>{{ t('I confirm the recipient and delivery details are correct, and I agree to Kima’s') }} <LegalLink document="terms" class="font-semibold text-gold-dark underline">{{ t('terms') }}</LegalLink> {{ t('and') }} <LegalLink document="privacy" class="font-semibold text-gold-dark underline">{{ t('privacy policy') }}</LegalLink>{{ t('. They open here without clearing this form.') }}</span></label>
+                    <label v-if="!accountRequired" class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input id="checkout-agree" v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>{{ t('I confirm the recipient and delivery details are correct, and I agree to Kima’s') }} <LegalLink document="terms" class="font-semibold text-gold-dark underline">{{ t('terms') }}</LegalLink> {{ t('and') }} <LegalLink document="privacy" class="font-semibold text-gold-dark underline">{{ t('privacy policy') }}</LegalLink>{{ t('. They open here without clearing this form.') }}</span></label>
                     <p v-if="errors.agree" class="field-error">{{ serverMessage(errors.agree) }}</p><p v-if="configurationError" class="field-error mt-4" role="alert">{{ t(configurationError) }} <AppLink :href="reviewHref" class="font-bold underline">{{ t('Review selection') }}</AppLink></p>
                     <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2"><IconLabel :text="t('← Back')" icon="arrow-left" /></button><button v-if="!accountRequired" type="button" class="btn-gold" :disabled="!canSubmit" @click="submitOrder">{{ submitting ? t('Preparing checkout…') : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }}<IconLabel icon="arrow-right" /></button></div>
                 </div>
@@ -562,7 +681,16 @@ async function submitOrder(): Promise<void> {
                 <ClearBagButton v-if="selectionCount" class="mt-4 flex justify-end" @cleared="handleBagCleared" />
                 <div class="mt-4 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-[10px]" :class="configurationError ? 'bg-red-50 text-red-700' : quoteCurrent || previewMode ? 'bg-emerald/10 text-emerald' : 'bg-gold/10 text-gold-dark'" role="status"><span><IconLabel :text="configurationError ? t('Selection needs attention') : quoting ? t('Updating exact server total…') : quoteCurrent ? t('✓ Server-verified total') : previewMode ? t('Preview estimate') : t('Estimated until server quote arrives')" /></span><span>{{ state.currency }}</span></div>
                 <p v-if="configurationError" class="field-error mt-3" role="alert">{{ t(configurationError) }} <AppLink :href="reviewHref" class="font-bold underline">{{ t('Review selection') }}</AppLink></p><p v-else-if="quoteError" class="field-error mt-3" role="alert">{{ serverMessage(quoteError) }}</p>
-                <div class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>{{ t('Gifts subtotal ({count})', { count: itemCount }) }}</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Gift bundle total') }}</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedServicePackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Surprise tier total') }}</span><span>{{ formatMoney(serviceFee, state.currency) }}</span></div><div v-if="selectedArtist && artistRequired" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Artist service total') }}</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Bundle delivery') }}</span><span>{{ formatMoney(bundleDeliveryFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Tier delivery / equipment') }}</span><span>{{ formatMoney(serviceDeliveryFee, state.currency) }}</span></div></div>
+                <section v-if="step === 3 && reviewErrors.length" id="checkout-review-errors" data-testid="checkout-review-errors" class="mt-4 rounded-xl border border-red-200 bg-red-50 p-4" role="alert" aria-labelledby="checkout-review-errors-title">
+                    <h3 id="checkout-review-errors-title" class="text-sm font-bold text-red-800">{{ t('Please correct the following') }}</h3>
+                    <ul class="mt-3 space-y-3">
+                        <li v-for="error in reviewErrors" :key="error.key" class="flex items-start justify-between gap-3 border-t border-red-100 pt-3 first:border-t-0 first:pt-0">
+                            <div class="min-w-0 text-xs leading-5 text-red-700"><p class="font-bold">{{ t(error.label) }}</p><p class="mt-0.5 break-words">{{ serverMessage(error.message) }}</p></div>
+                            <button v-if="error.step !== null" type="button" class="shrink-0 text-xs font-bold text-red-800 underline" @click="focusCheckoutField(error.key)">{{ t('Edit') }}</button>
+                        </li>
+                    </ul>
+                </section>
+                <div data-testid="checkout-totals" class="mt-4 space-y-2 border-t border-charcoal/10 pt-4 text-[11px]"><div class="flex justify-between text-charcoal/55"><span>{{ t('Gifts subtotal ({count})', { count: itemCount }) }}</span><span>{{ formatMoney(subtotal, state.currency) }}</span></div><div v-if="selectedPackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Gift bundle total') }}</span><span>{{ formatMoney(packageFee, state.currency) }}</span></div><div v-if="selectedServicePackage" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Surprise tier total') }}</span><span>{{ formatMoney(serviceFee, state.currency) }}</span></div><div v-if="selectedArtist && artistRequired" class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Artist service total') }}</span><span>{{ formatMoney(artistFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Bundle delivery') }}</span><span>{{ formatMoney(bundleDeliveryFee, state.currency) }}</span></div><div class="flex justify-between gap-3 text-charcoal/55"><span>{{ t('Tier delivery / equipment') }}</span><span>{{ formatMoney(serviceDeliveryFee, state.currency) }}</span></div></div>
                 <div class="mt-4 flex items-end justify-between border-t border-charcoal/10 pt-4"><div><span class="text-sm font-bold text-emerald-dark">{{ t('Selection total') }}</span><p class="mt-1 text-[10px] text-charcoal/40">{{ t('Gifts, bundle, tier, required artist, and delivery') }}</p></div><span class="font-display text-2xl font-bold text-emerald-dark">{{ formatMoney(total, state.currency) }}</span></div>
                 <div class="mt-4 flex items-center justify-center gap-2 rounded-lg bg-cream/60 py-2.5 text-[10px] font-semibold text-charcoal/50"><span class="text-emerald"><IconLabel icon="diamond" /></span>{{ demoPayment ? t('Local simulator · never a real charge') : t('SSL secured · Chapa encrypted checkout') }}</div>
             </aside>

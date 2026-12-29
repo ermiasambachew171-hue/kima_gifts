@@ -17,7 +17,7 @@ import { demoArtists, demoProducts } from '../../resources/js/Data/demo';
 import { allPackages, artistServiceSelection } from '../../resources/js/Lib/data';
 import { formatMoney } from '../../resources/js/Lib/pricing';
 import { setPageProps } from '../../resources/js/Lib/page';
-import { CHECKOUT_DRAFT_KEY, useShop } from '../../resources/js/Stores/useShop';
+import { CHECKOUT_DRAFT_KEY, CHECKOUT_STEP_KEY, useShop } from '../../resources/js/Stores/useShop';
 import { catalogPackages, catalogProducts, completeConfig, installCatalog, requiredOptions } from './helpers';
 
 interface DeferredQuote {
@@ -553,6 +553,127 @@ describe('production occasion checkout server quotes', () => {
         expect(host.querySelector<HTMLInputElement>('#buyer-name')!.readOnly).toBe(true);
         expect(host.querySelector<HTMLInputElement>('#buyer-email')!.value).toBe('new-account@example.com');
         expect(host.querySelector<HTMLInputElement>('#buyer-email')!.readOnly).toBe(true);
+    });
+    it('validates the sender phone when Continue is clicked and focuses the invalid field', async () => {
+        const { deliveryDate } = selectStandard(true);
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        const phone = host.querySelector<HTMLInputElement>('#buyer-phone')!;
+        phone.value = '+251123';
+        phone.dispatchEvent(new Event('input', { bubbles: true }));
+        await nextTick();
+
+        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
+        continueButton.click();
+        await flush();
+
+        expect(host.textContent).toContain('Who is sending this love?');
+        expect(host.textContent).not.toContain('Where should the magic happen?');
+        expect(host.textContent).toContain('Enter a valid phone number.');
+        expect(document.activeElement?.id).toBe('buyer-phone');
+        expect(postMock).not.toHaveBeenCalled();
+    });
+
+    it('validates recipient phone and email when Review Your Order is clicked', async () => {
+        const { deliveryDate } = selectStandard(true);
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        const continueButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Continue to Recipient'))!;
+        continueButton.click();
+        await nextTick();
+        for (const [selector, value] of [['#recipient-phone', '+251123'], ['#recipient-email', 'not-an-email']] as const) {
+            const input = host.querySelector<HTMLInputElement>(selector)!;
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        await nextTick();
+
+        const reviewButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Review Your Order'))!;
+        reviewButton.click();
+        await flush();
+
+        expect(host.textContent).toContain('Where should the magic happen?');
+        expect(host.textContent).not.toContain('One last look');
+        expect(host.textContent).toContain('Enter a valid recipient phone number.');
+        expect(host.textContent).toContain('Enter a valid recipient email address.');
+        expect(postMock).not.toHaveBeenCalled();
+    });
+
+    it('shows a hidden sender error above totals on the final page with an edit action', async () => {
+        const { deliveryDate } = selectStandard(true);
+        installCatalog({}, {
+            auth: {
+                user: {
+                    id: 42, name: 'Valid Buyer', email: 'valid@example.com',
+                    phone: '+251123', country: 'Ethiopia',
+                },
+            },
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        sessionStorage.setItem(CHECKOUT_STEP_KEY, '3');
+        await mountCheckout();
+        await resolveQuote();
+        const consent = host.querySelector<HTMLInputElement>('#checkout-agree')!;
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(false);
+
+        payment.click();
+        await flush();
+
+        const summary = host.querySelector<HTMLElement>('[data-testid="checkout-review-errors"]')!;
+        const totals = host.querySelector<HTMLElement>('[data-testid="checkout-totals"]')!;
+        expect(summary.textContent).toContain('Sender phone');
+        expect(summary.textContent).toContain('Enter a valid phone number.');
+        expect(summary.nextElementSibling).toBe(totals);
+        expect(postMock).not.toHaveBeenCalled();
+
+        summary.querySelector<HTMLButtonElement>('button')!.click();
+        await flush();
+        expect(host.textContent).toContain('Who is sending this love?');
+        expect(host.textContent).toContain('Enter a valid phone number.');
+        expect(document.activeElement?.id).toBe('buyer-phone');
+    });
+
+    it('maps every nested server validation error to its exact review summary label and field', async () => {
+        const { deliveryDate } = selectStandard(true);
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
+        const consent = host.querySelector<HTMLInputElement>('#checkout-agree')!;
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Continue to Payment'))!;
+        payment.click();
+        await flush();
+        expect(postMock).toHaveBeenCalledOnce();
+
+        const options = postMock.mock.calls[0]![2]!;
+        options.onError?.({
+            'buyer.phone': 'Enter a valid international phone number with 9 to 15 digits.',
+            'recipient.email': 'The recipient email field must be a valid email address.',
+            'delivery.address': 'The delivery address field is required.',
+        });
+        await flush();
+
+        const summary = host.querySelector<HTMLElement>('[data-testid="checkout-review-errors"]')!;
+        expect(summary.querySelectorAll('li')).toHaveLength(3);
+        expect(summary.textContent).toContain('Sender phone');
+        expect(summary.textContent).toContain('Enter a valid international phone number with 9 to 15 digits.');
+        expect(summary.textContent).toContain('Recipient email');
+        expect(summary.textContent).toContain('The recipient email field must be a valid email address.');
+        expect(summary.textContent).toContain('Delivery address');
+        expect(summary.textContent).toContain('The delivery address field is required.');
+
+        const senderError = [...summary.querySelectorAll('li')].find((item) => item.textContent?.includes('Sender phone'))!;
+        senderError.querySelector<HTMLButtonElement>('button')!.click();
+        await flush();
+        expect(host.textContent).toContain('Who is sending this love?');
+        expect(host.textContent).toContain('Enter a valid international phone number with 9 to 15 digits.');
     });
 });
 
