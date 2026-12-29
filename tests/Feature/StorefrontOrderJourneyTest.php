@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -27,6 +28,9 @@ class StorefrontOrderJourneyTest extends TestCase
         config()->set('services.chapa.mode', 'test');
         config()->set('services.chapa.callback_url', null);
         Http::preventStrayRequests();
+        $this->actingAs(User::factory()->create([
+            'name' => 'Buyer', 'email' => 'buyer@example.com', 'is_active' => true,
+        ]));
     }
 
     public function test_currency_endpoint_persists_the_session_currency(): void

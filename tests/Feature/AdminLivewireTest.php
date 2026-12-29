@@ -17,8 +17,12 @@ use App\Models\TestimonialShowcase;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Testing\File;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use RuntimeException;
 use Tests\TestCase;
 
 class AdminLivewireTest extends TestCase
@@ -65,39 +69,39 @@ class AdminLivewireTest extends TestCase
     {
         Storage::fake('local');
         Storage::fake('public');
-        Storage::disk('local')->put('proof/reaction.webp', 'private-proof');
+        Storage::fake('tmp-for-tests');
         $user = User::factory()->create(['is_active' => true]);
         $user->assignRole('operations_manager');
         [$order] = $this->createPaidOrderWithCommittedStock();
         $this->actingAs($user);
-        $data = [
-            'proof_media_paths' => ['proof/reaction.webp'],
-            'publish_to_showcase' => true,
-            'showcase_title' => 'A shared celebration',
-            'showcase_quote' => 'The customer approved this quote and image.',
-            'showcase_consent' => false,
-        ];
 
-        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
-            ->callAction('uploadDeliveryProof', data: $data)
+        $component = Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->mountAction('uploadDeliveryProof')
+            ->set('mountedActions.0.data.proof_media_paths', [File::image('reaction.png', 24, 24)])
+            ->set('mountedActions.0.data.publish_to_showcase', true)
+            ->set('mountedActions.0.data.showcase_title', 'A shared celebration')
+            ->set('mountedActions.0.data.showcase_quote', 'The customer approved this quote and image.')
+            ->set('mountedActions.0.data.showcase_consent', false)
+            ->callMountedAction()
             ->assertHasActionErrors(['showcase_consent']);
         $this->assertSame([], $order->fresh()->proof_media_paths ?? []);
         $this->assertDatabaseCount('testimonials_showcases', 0);
         Storage::disk('public')->assertDirectoryEmpty('showcase');
 
-        $data['showcase_consent'] = true;
-        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
-            ->callAction('uploadDeliveryProof', data: $data)
+        $component->set('mountedActions.0.data.showcase_consent', true)
+            ->callMountedAction()
             ->assertHasNoActionErrors();
 
-        $this->assertSame(['proof/reaction.webp'], $order->fresh()->proof_media_paths);
+        $paths = $order->fresh()->proof_media_paths ?? [];
+        $this->assertCount(1, $paths);
+        $this->assertStringStartsWith('proof/', $paths[0]);
+        $this->assertStringEndsWith('.webp', $paths[0]);
         $showcase = TestimonialShowcase::query()->sole();
         $this->assertTrue($showcase->is_approved);
         $this->assertStringStartsWith('showcase/', $showcase->media_path);
-        $this->assertNotSame('proof/reaction.webp', $showcase->media_path);
-        $this->assertSame('private-proof', Storage::disk('local')->get('proof/reaction.webp'));
-        $this->assertSame('private-proof', Storage::disk('public')->get($showcase->media_path));
-        Storage::disk('public')->assertMissing('proof/reaction.webp');
+        $this->assertNotSame($paths[0], $showcase->media_path);
+        $this->assertSame(Storage::disk('local')->get($paths[0]), Storage::disk('public')->get($showcase->media_path));
+        Storage::disk('public')->assertMissing($paths[0]);
         $this->assertDatabaseHas('order_status_histories', [
             'order_id' => $order->id,
             'changed_by' => $user->id,
@@ -269,6 +273,125 @@ class AdminLivewireTest extends TestCase
 
         $this->assertSame(ArtistBookingStatus::Pending, $order->fresh()->artist_booking_status);
         $this->assertSame(0, $order->histories()->count());
+    }
+
+    public function test_proof_upload_rejects_a_client_submitted_path_from_another_order(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Storage::disk('local')->put('proof/another-orders-private.webp', 'not-owned');
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->callAction('uploadDeliveryProof', data: [
+                'proof_media_paths' => ['proof/another-orders-private.webp'],
+                'publish_to_showcase' => false,
+            ])
+            ->assertHasActionErrors(['proof_media_paths']);
+
+        $this->assertSame([], $order->fresh()->proof_media_paths ?? []);
+        $this->assertDatabaseCount('testimonials_showcases', 0);
+    }
+
+    public function test_real_temporary_image_and_video_uploads_are_stored_privately(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Storage::fake('tmp-for-tests');
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        $image = File::image('reaction.png', 24, 24);
+        $videoContents = file_get_contents(public_path('media/kima-hero.mp4')).str_repeat("\0", 13 * 1024 * 1024);
+        $video = File::createWithContent('reaction.mp4', $videoContents)
+            ->mimeType('video/mp4');
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->mountAction('uploadDeliveryProof')
+            ->set('mountedActions.0.data.proof_media_paths', [$image, $video])
+            ->set('mountedActions.0.data.publish_to_showcase', false)
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $paths = $order->fresh()->proof_media_paths ?? [];
+        $this->assertCount(2, $paths);
+        $this->assertStringEndsWith('.webp', $paths[0]);
+        $this->assertStringEndsWith('.mp4', $paths[1]);
+        foreach ($paths as $path) {
+            $this->assertStringStartsWith('proof/', $path);
+            Storage::disk('local')->assertExists($path);
+            Storage::disk('public')->assertMissing($path);
+        }
+        Storage::disk('local')->assertExists($paths[1]);
+        $this->assertSame(
+            $videoContents,
+            Storage::disk('local')->get($paths[1]),
+        );
+    }
+
+    public function test_tracking_shows_the_complete_guided_sequence_and_audits_the_next_stage(): void
+    {
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->assertSee('Tracking progress')
+            ->assertSeeInOrder([
+                'Order Received', 'Payment Confirmed', 'Order Accepted', 'Gift Preparation',
+                'Surprise Arrangement', 'Out for Delivery / Event Live', 'Completed',
+            ])
+            ->assertActionVisible('advanceStage')
+            ->callAction('advanceStage', data: [
+                'public_note' => 'We have accepted your surprise order.',
+                'internal_note' => 'Reviewed by operations.',
+                'notify_customer' => false,
+            ])
+            ->assertHasNoActionErrors();
+
+        $this->assertSame(OrderStatus::OrderAccepted, $order->fresh()->status);
+        $this->assertDatabaseHas('order_status_histories', [
+            'order_id' => $order->id,
+            'status' => OrderStatus::OrderAccepted->value,
+            'public_note' => 'We have accepted your surprise order.',
+            'internal_note' => 'Reviewed by operations.',
+            'changed_by' => $manager->id,
+        ]);
+    }
+
+    public function test_status_mail_failure_does_not_block_a_guided_admin_transition(): void
+    {
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+        Mail::shouldReceive('to')->once()->with('buyer@example.com')->andThrow(new RuntimeException('SMTP unavailable'));
+        Log::shouldReceive('error')->once()->with(
+            'Customer email could not be sent',
+            \Mockery::on(fn (array $context): bool => ($context['type'] ?? null) === 'order_status_updated'
+                && ($context['order_id'] ?? null) === $order->id
+                && ($context['exception'] ?? null) === 'SMTP unavailable'),
+        );
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->callAction('advanceStage', data: [
+                'public_note' => 'We have accepted your surprise order.',
+                'internal_note' => 'Reviewed by operations.',
+                'notify_customer' => true,
+            ])->assertHasNoActionErrors();
+
+        $this->assertSame(OrderStatus::OrderAccepted, $order->fresh()->status);
+        $this->assertDatabaseHas('order_status_histories', [
+            'order_id' => $order->id,
+            'status' => OrderStatus::OrderAccepted->value,
+            'changed_by' => $manager->id,
+        ]);
     }
 
     /** @return array{0: Order, 1: Product} */

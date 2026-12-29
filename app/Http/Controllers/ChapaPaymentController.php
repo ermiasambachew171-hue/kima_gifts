@@ -34,6 +34,12 @@ class ChapaPaymentController extends Controller
         try {
             $reference = $this->reference($request);
             $order = $this->orderForReference($reference);
+            // Do not let any signed-in user trigger verification for somebody
+            // else's account-owned transaction by guessing its reference.
+            if ($order?->user_id && ! OrderAccess::allows($request, $order)) {
+                return redirect()->route('orders.track')
+                    ->with('error', 'We could not verify this payment for your account. Check the order number or contact support.');
+            }
             $order = $chapa->verifyAndRecord($reference);
             if (! OrderAccess::allows($request, $order)) {
                 return redirect()->route('orders.track')
@@ -140,6 +146,18 @@ class ChapaPaymentController extends Controller
             return response()->json(['message' => 'Invalid webhook signature.'], 401);
         }
 
+        $webhookType = $request->input('webhook_type');
+        if (is_string($webhookType) && $webhookType !== '') {
+            if ($webhookType === 'payout') {
+                return response()->json(['received' => true, 'ignored' => true]);
+            }
+            if ($webhookType !== 'payment') {
+                return response()->json(['message' => 'This Chapa webhook resource requires manual reconciliation.'], 422);
+            }
+
+            return $this->v2PaymentWebhook($request, $chapa);
+        }
+
         $event = $request->string('event')->toString();
         if (str_starts_with($event, 'payout.')) {
             return response()->json(['received' => true, 'ignored' => true]);
@@ -162,6 +180,45 @@ class ChapaPaymentController extends Controller
         }
     }
 
+    private function v2PaymentWebhook(Request $request, ChapaService $chapa): JsonResponse
+    {
+        $events = [
+            'payment.success' => 'success',
+            'payment.failed' => 'failed',
+            'payment.cancelled' => 'cancelled',
+            'payment.incomplete' => 'incomplete',
+            'payment.auth_needed' => 'auth_needed',
+            'payment.blocked' => 'blocked',
+        ];
+        $event = $request->string('event')->toString();
+        if (! isset($events[$event])) {
+            return response()->json(['message' => 'A supported payment event is required.'], 422);
+        }
+        $status = $request->input('status');
+        if (! is_string($status) || ! hash_equals($events[$event], strtolower($status))) {
+            return response()->json(['message' => 'The payment event and status disagree.'], 422);
+        }
+        $mode = $request->input('mode');
+        if ($mode !== null && (! is_scalar($mode)
+            || ! hash_equals(strtolower((string) config('services.chapa.mode')), strtolower((string) $mode)))) {
+            return response()->json(['message' => 'The webhook environment does not match this store.'], 422);
+        }
+        $reference = $request->input('merchant_reference');
+        if (! is_string($reference) || blank($reference)) {
+            return response()->json(['message' => 'A merchant reference is required.'], 422);
+        }
+
+        try {
+            // The authenticated event is only a signal. Verification below is
+            // still required before any order can be marked as paid.
+            $order = $chapa->verifyAndRecord($reference, $event);
+
+            return response()->json(['received' => true, 'status' => $order->payment_status->value]);
+        } catch (PaymentException $exception) {
+            return $this->paymentError($exception);
+        }
+    }
+
     private function reference(Request $request): string
     {
         $reference = $request->query('trx_ref', $request->query('tx_ref', $request->query('reference')));
@@ -175,7 +232,10 @@ class ChapaPaymentController extends Controller
     private function orderForReference(string $reference): ?Order
     {
         return Order::query()->where('chapa_tx_ref', $reference)
-            ->orWhereHas('paymentTransactions', fn ($query) => $query->where('tx_ref', $reference))
+            ->orWhere('chapa_reference', $reference)
+            ->orWhereHas('paymentTransactions', fn ($query) => $query
+                ->where('tx_ref', $reference)
+                ->orWhere('chapa_reference', $reference))
             ->first();
     }
 

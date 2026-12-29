@@ -7,14 +7,12 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\InventoryException;
 use App\Exceptions\PaymentException;
 use App\Exceptions\PaymentVerificationPendingException;
-use App\Mail\OrderStatusUpdated;
 use App\Models\Order;
 use App\Models\OrderStatusHistory;
 use App\Models\PaymentTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -23,7 +21,10 @@ class ChapaService
     public function initialize(Order $order): string
     {
         $secret = $this->secret();
-        $result = DB::transaction(function () use ($order, $secret): array {
+        $version = $this->apiVersion($secret);
+        $expectedMode = $this->mode();
+        $this->assertKeyMatchesMode($secret, $expectedMode);
+        $result = DB::transaction(function () use ($order, $secret, $version, $expectedMode): array {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
             if ($order->payment_gateway !== 'chapa') {
                 throw new PaymentException('This order does not use Chapa. Use its original payment flow or contact support.', 409);
@@ -35,16 +36,16 @@ class ChapaService
             if ((float) $order->total_amount <= 0) {
                 throw new PaymentException('A payment requires a positive order total.', 422);
             }
+            if ($version === 'v2') {
+                // Validate the minimum before creating an attempt that could
+                // otherwise remain pending and block a corrected retry.
+                $this->minorUnits($order->total_amount);
+            }
 
             $latest = $order->paymentTransactions()->latest('id')->first();
             if ($latest?->status === 'initialized' && filled($latest->checkout_url)) {
-                $expectedMode = strtolower((string) config('services.chapa.mode'));
-                $initializedMode = strtolower((string) $latest->mode);
-                if ($order->chapa_tx_ref !== $latest->tx_ref
-                    || abs((float) $order->total_amount - (float) $latest->amount) > 0.001
-                    || ! hash_equals($order->currency, $latest->currency)
-                    || ! hash_equals($expectedMode, $initializedMode)) {
-                    throw new PaymentException('This order changed or was initialized in another Chapa mode. Please contact support before paying.', 409);
+                if (! $this->attemptMatches($latest, $order, $version, $expectedMode)) {
+                    throw new PaymentException('This order changed or was initialized with another Chapa configuration. Please contact support before paying.', 409);
                 }
 
                 return ['url' => $latest->checkout_url];
@@ -54,65 +55,82 @@ class ChapaService
             }
 
             $order->loadMissing(['items', 'occasion', 'package', 'servicePackage', 'artist']);
-            $txRef = 'kima-'.Str::lower(Str::random(24));
-            $transaction = $order->paymentTransactions()->create([
-                'tx_ref' => $txRef,
-                'amount' => $order->total_amount,
-                'currency' => $order->currency,
-                'status' => 'pending',
-            ]);
+            $reuseFailedInitialization = $latest?->status === 'initialization_failed'
+                && $this->attemptMatches($latest, $order, $version, $expectedMode);
+            if ($reuseFailedInitialization) {
+                // A timeout can happen after Chapa accepted the request. Reuse
+                // both the merchant reference and v2 Idempotency-Key on retry.
+                $transaction = $latest;
+                $transaction->update([
+                    'status' => 'pending',
+                    'checkout_url' => null,
+                    'chapa_reference' => null,
+                    'paid_at' => null,
+                ]);
+            } else {
+                $txRef = 'kima-'.Str::lower(Str::random($version === 'v2' ? 15 : 24));
+                $transaction = $order->paymentTransactions()->create([
+                    'tx_ref' => $txRef,
+                    'amount' => $order->total_amount,
+                    'currency' => $order->currency,
+                    'status' => 'pending',
+                    'mode' => $expectedMode,
+                    'api_version' => $version,
+                ]);
+            }
+            $txRef = $transaction->tx_ref;
             $order->forceFill(['chapa_tx_ref' => $txRef, 'payment_status' => PaymentStatus::Pending])->save();
 
-            [$firstName, $lastName] = $this->splitName($order->buyer_name);
-            $payload = [
-                'amount' => number_format((float) $order->total_amount, 2, '.', ''),
-                'currency' => $order->currency,
-                'email' => $order->buyer_email,
-                'first_name' => $firstName,
-                'last_name' => $lastName,
-                'tx_ref' => $txRef,
-                'callback_url' => config('services.chapa.callback_url') ?: route('payment.chapa.callback'),
-                'return_url' => config('services.chapa.return_url') ?: route('payment.chapa.return'),
-                'customization' => [
-                    'title' => 'Kima Gifts',
-                    'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
-                ],
-                'meta' => [
-                    'hide_receipt' => false,
-                    'payment_reason' => 'Kima occasion gift bundle and service tier order',
-                    'invoices' => $this->invoices($order),
-                ],
-            ];
-            $phone = $this->ethiopianPhone($order->buyer_phone);
-            if ($phone) {
-                $payload['phone_number'] = $phone;
-            }
+            $payload = $version === 'v2'
+                ? $this->v2InitializationPayload($order, $txRef)
+                : $this->v1InitializationPayload($order, $txRef);
 
             try {
-                $response = $this->client($secret)->post('/v1/transaction/initialize', $payload);
+                $client = $this->client($secret, $version);
+                if ($version === 'v2') {
+                    $client = $client->withHeader('Idempotency-Key', $txRef);
+                }
+                $response = $client->post(
+                    $version === 'v2' ? '/v2/payments/hosted' : '/v1/transaction/initialize',
+                    $payload,
+                );
             } catch (Throwable $exception) {
                 $transaction->update(['status' => 'initialization_failed']);
+                Log::warning('Chapa initialization transport failed', [
+                    'order_id' => $order->id,
+                    'transaction_id' => $transaction->id,
+                    'api_version' => $version,
+                    'reason' => 'transport_error',
+                    'exception' => $exception::class,
+                ]);
 
                 return ['error' => new PaymentException('Unable to reach Chapa. Your order is saved; please try payment again.', 503, $exception)];
             }
 
             $body = $response->json();
-            $checkoutUrl = $body['data']['checkout_url'] ?? null;
-            $responseMode = $body['data']['mode'] ?? config('services.chapa.mode');
-            $expectedMode = strtolower((string) config('services.chapa.mode'));
-            if (! $response->successful() || ($body['status'] ?? null) !== 'success'
-                || ! $this->validCheckoutUrl($checkoutUrl) || ! is_scalar($responseMode)
-                || ! hash_equals($expectedMode, strtolower((string) $responseMode))) {
+            $reason = $this->initializationFailureReason($response, $body, $version, $expectedMode);
+            if ($reason !== null) {
                 $transaction->update(['status' => 'initialization_failed']);
-                Log::warning('Chapa initialization rejected', ['order_id' => $order->id, 'http_status' => $response->status()]);
+                Log::warning('Chapa initialization rejected', [
+                    'order_id' => $order->id,
+                    'transaction_id' => $transaction->id,
+                    'api_version' => $version,
+                    'http_status' => $response->status(),
+                    'reason' => $reason,
+                    'chapa_message' => $this->responseMessage($body),
+                    'chapa_error_code' => $this->responseErrorCode($body),
+                ]);
 
                 return ['error' => new PaymentException('Chapa could not initialize this payment. Your order is saved; please try again.', 502)];
             }
 
+            $checkoutUrl = $body['data']['checkout_url'];
             $transaction->update([
                 'status' => 'initialized',
                 'checkout_url' => $checkoutUrl,
-                'mode' => strtolower((string) $responseMode),
+                'chapa_reference' => $version === 'v2' ? $this->checkoutReference($checkoutUrl) : null,
+                'mode' => $expectedMode,
+                'api_version' => $version,
             ]);
 
             return ['url' => $checkoutUrl];
@@ -125,9 +143,12 @@ class ChapaService
         return $result['url'];
     }
 
-    public function verifyAndRecord(string $txRef, ?string $event = null): Order
+    public function verifyAndRecord(string $reference, ?string $event = null): Order
     {
-        $transaction = PaymentTransaction::with('order')->where('tx_ref', $txRef)->first();
+        $transaction = PaymentTransaction::with('order')
+            ->where('tx_ref', $reference)
+            ->orWhere('chapa_reference', $reference)
+            ->first();
         if (! $transaction) {
             throw new PaymentException('Unknown payment reference.', 404);
         }
@@ -138,30 +159,32 @@ class ChapaService
         }
         if ($transaction->status === 'paid'
             && $transaction->order->payment_status === PaymentStatus::Paid
-            && in_array($event, [null, '', 'charge.success'], true)) {
+            && in_array($event, [null, '', 'charge.success', 'payment.success'], true)) {
             return $transaction->order;
         }
 
-        $data = $this->verify($txRef);
+        $data = $this->verify($transaction);
         $result = $this->recordVerification($transaction->id, $data, $event);
 
         if ($result['history'] instanceof OrderStatusHistory) {
-            try {
-                Mail::to($result['order']->buyer_email)->send(new OrderStatusUpdated($result['order'], $result['history']));
-            } catch (Throwable $exception) {
-                Log::error('Order payment email could not be sent', ['order_id' => $result['order']->id, 'exception' => $exception->getMessage()]);
-            }
+            app(CustomerMailer::class)->statusUpdated($result['order'], $result['history']);
         }
 
         return $result['order'];
     }
 
     /** @return array<string, mixed> */
-    private function verify(string $txRef): array
+    private function verify(PaymentTransaction $transaction): array
     {
+        $version = $this->transactionVersion($transaction);
+        $reference = $version === 'v2' && filled($transaction->chapa_reference)
+            ? $transaction->chapa_reference
+            : $transaction->tx_ref;
         try {
-            $response = $this->client($this->secret())
-                ->get('/v1/transaction/verify/'.rawurlencode($txRef));
+            $response = $this->client($this->secret(), $version)->get(
+                ($version === 'v2' ? '/v2/payments/' : '/v1/transaction/verify/')
+                .rawurlencode((string) $reference).($version === 'v2' ? '/verify' : ''),
+            );
         } catch (Throwable $exception) {
             throw new PaymentVerificationPendingException('Chapa is temporarily unreachable. Your payment has not been marked as paid; please check again shortly.', 503, $exception);
         }
@@ -179,7 +202,9 @@ class ChapaService
             throw new PaymentException('Chapa could not verify this transaction.', 422);
         }
 
-        return $body['data'];
+        return $version === 'v2'
+            ? $this->normalizeV2Verification($body['data'], $body, $transaction)
+            : $body['data'];
     }
 
     /** @return array{order: Order, history: ?OrderStatusHistory} */
@@ -190,7 +215,7 @@ class ChapaService
             $order = Order::query()->lockForUpdate()->findOrFail($transaction->order_id);
             if ($transaction->status === 'paid'
                 && $order->payment_status === PaymentStatus::Paid
-                && in_array($event, [null, '', 'charge.success'], true)) {
+                && in_array($event, [null, '', 'charge.success', 'payment.success'], true)) {
                 return ['order' => $order, 'history' => null];
             }
 
@@ -321,13 +346,15 @@ class ChapaService
         $currency = strtoupper((string) $data['currency']);
         $txRef = (string) $data['tx_ref'];
         $mode = strtolower((string) $data['mode']);
-        $expectedMode = strtolower((string) config('services.chapa.mode'));
+        $expectedMode = $this->mode();
+        $transactionMode = strtolower((string) $transaction->mode);
 
         if (! hash_equals($transaction->tx_ref, $txRef)
             || abs($amount - (float) $transaction->amount) > 0.001
             || abs($amount - (float) $order->total_amount) > 0.001
             || ! hash_equals($order->currency, $currency)
-            || ! hash_equals($expectedMode, $mode)) {
+            || ! hash_equals($expectedMode, $mode)
+            || ($transactionMode !== '' && ! hash_equals($transactionMode, $mode))) {
             throw new PaymentException('Verified transaction details do not match this order.', 422);
         }
     }
@@ -335,10 +362,15 @@ class ChapaService
     private function eventStatus(?string $event, string $verifiedStatus): string
     {
         $matches = match ($event) {
-            'charge.success' => $verifiedStatus === 'success',
+            'charge.success', 'payment.success' => $verifiedStatus === 'success',
             'charge.refunded' => in_array($verifiedStatus, ['success', 'refunded'], true),
             'charge.reversed' => in_array($verifiedStatus, ['success', 'reversed'], true),
             'charge.failed/cancelled' => in_array($verifiedStatus, ['failed', 'cancelled', 'failed/cancelled'], true),
+            'payment.failed' => $verifiedStatus === 'failed',
+            'payment.cancelled' => $verifiedStatus === 'cancelled',
+            'payment.incomplete' => $verifiedStatus === 'incomplete',
+            'payment.auth_needed' => $verifiedStatus === 'auth_needed',
+            'payment.blocked' => $verifiedStatus === 'blocked',
             default => $event === null || $event === '',
         };
         if (! $matches) {
@@ -346,26 +378,89 @@ class ChapaService
         }
 
         return match ($event) {
-            'charge.success' => 'success',
+            'charge.success', 'payment.success' => 'success',
             'charge.refunded' => 'refunded',
             'charge.reversed' => 'reversed',
-            'charge.failed/cancelled' => 'failed',
+            'charge.failed/cancelled', 'payment.failed' => 'failed',
+            'payment.cancelled' => 'cancelled',
             default => $verifiedStatus === 'failed/cancelled' ? 'failed' : $verifiedStatus,
         };
     }
 
-    private function client(string $secret)
+    private function client(string $secret, ?string $version = null)
     {
-        return Http::baseUrl(rtrim((string) config('services.chapa.base_url'), '/'))
+        $version ??= $this->apiVersion($secret);
+
+        return Http::baseUrl($this->baseUrl($version))
             ->withToken($secret)
             ->acceptJson()
             ->asJson()
             ->timeout((int) config('services.chapa.timeout', 15));
     }
 
+    private function baseUrl(string $version): string
+    {
+        $default = $version === 'v2' ? 'https://api.chapa.global' : 'https://api.chapa.co';
+        $configured = rtrim(trim((string) config('services.chapa.base_url')), '/');
+        if ($configured === '') {
+            return $default;
+        }
+
+        // Existing installations often have the legacy host saved. Do not send
+        // a v2 payload to that host merely because auto-detection selected v2.
+        $host = strtolower((string) parse_url($configured, PHP_URL_HOST));
+        $expectedHost = $version === 'v2' ? 'api.chapa.global' : 'api.chapa.co';
+        if (in_array($host, ['api.chapa.co', 'api.chapa.global'], true) && $host !== $expectedHost) {
+            return $default;
+        }
+
+        return $configured;
+    }
+
+    private function apiVersion(string $secret): string
+    {
+        $configured = strtolower(trim((string) config('services.chapa.api_version', 'auto')));
+        if (in_array($configured, ['v1', 'v2'], true)) {
+            return $configured;
+        }
+        if (! in_array($configured, ['', 'auto'], true)) {
+            throw new PaymentException('Chapa API version must be auto, v1, or v2.', 503);
+        }
+        if (preg_match('/^CHAPA_(?:TEST|LIVE)_/i', $secret)) {
+            return 'v2';
+        }
+
+        $host = strtolower((string) parse_url((string) config('services.chapa.base_url'), PHP_URL_HOST));
+
+        return $host === 'api.chapa.global' ? 'v2' : 'v1';
+    }
+
+    private function transactionVersion(PaymentTransaction $transaction): string
+    {
+        return strtolower((string) ($transaction->api_version ?: 'v1')) === 'v2' ? 'v2' : 'v1';
+    }
+
+    private function mode(): string
+    {
+        $mode = strtolower(trim((string) config('services.chapa.mode', 'test')));
+        if (! in_array($mode, ['test', 'live'], true)) {
+            throw new PaymentException('Chapa mode must be test or live.', 503);
+        }
+
+        return $mode;
+    }
+
+    private function assertKeyMatchesMode(string $secret, string $expectedMode): void
+    {
+        if (preg_match('/^(?:CHAPA_|CHASECK_)(TEST|LIVE)[_-]/i', $secret, $matches)
+            && ! hash_equals($expectedMode, strtolower($matches[1]))) {
+            throw new PaymentException('The Chapa key environment does not match CHAPA_MODE. Check the merchant dashboard configuration.', 503);
+        }
+    }
+
     private function secret(): string
     {
-        $secret = (string) config('services.chapa.secret_key');
+        $secret = trim((string) config('services.chapa.secret_key'));
         if ($secret === '') {
             throw new PaymentException('Chapa is not configured.', 503);
         }
@@ -373,15 +468,204 @@ class ChapaService
         return $secret;
     }
 
-    private function validCheckoutUrl(mixed $url): bool
+    private function validCheckoutUrl(mixed $url, string $version = 'v1'): bool
     {
         if (! is_string($url) || ! filter_var($url, FILTER_VALIDATE_URL)) {
             return false;
         }
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $port = parse_url($url, PHP_URL_PORT);
+        if ($scheme !== 'https' || ($port !== null && $port !== 443)
+            || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null) {
+            return false;
+        }
 
-        return $scheme === 'https' && ($host === 'chapa.co' || str_ends_with($host, '.chapa.co'));
+        $domains = $version === 'v2' ? ['chapa.co', 'chapa.global'] : ['chapa.co'];
+        foreach ($domains as $domain) {
+            if ($host === $domain || str_ends_with($host, '.'.$domain)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function checkoutReference(string $url): ?string
+    {
+        $path = parse_url($url, PHP_URL_PATH);
+        if (! is_string($path)) {
+            return null;
+        }
+        $reference = rawurldecode(basename(rtrim($path, '/')));
+
+        return preg_match('/^[A-Za-z0-9_-]{1,190}$/', $reference) ? $reference : null;
+    }
+
+    private function attemptMatches(
+        PaymentTransaction $transaction,
+        Order $order,
+        string $version,
+        string $expectedMode,
+    ): bool {
+        return hash_equals((string) $order->chapa_tx_ref, (string) $transaction->tx_ref)
+            && abs((float) $order->total_amount - (float) $transaction->amount) <= 0.001
+            && hash_equals($order->currency, (string) $transaction->currency)
+            && hash_equals($expectedMode, strtolower((string) $transaction->mode))
+            && hash_equals($version, $this->transactionVersion($transaction));
+    }
+
+    /** @return array<string, mixed> */
+    private function v1InitializationPayload(Order $order, string $txRef): array
+    {
+        [$firstName, $lastName] = $this->splitName($order->buyer_name);
+        $payload = [
+            'amount' => number_format((float) $order->total_amount, 2, '.', ''),
+            'currency' => $order->currency,
+            'email' => $order->buyer_email,
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'tx_ref' => $txRef,
+            'callback_url' => config('services.chapa.callback_url') ?: route('payment.chapa.callback'),
+            'return_url' => config('services.chapa.return_url') ?: route('payment.chapa.return'),
+            'customization' => [
+                'title' => 'Kima Gifts',
+                'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
+            ],
+            'meta' => [
+                'hide_receipt' => false,
+                'payment_reason' => 'Kima occasion gift bundle and service tier order',
+                'invoices' => $this->invoices($order),
+            ],
+        ];
+        $phone = $this->ethiopianPhone($order->buyer_phone);
+        if ($phone) {
+            $payload['phone_number'] = $phone;
+        }
+
+        return $payload;
+    }
+
+    /** @return array<string, mixed> */
+    private function v2InitializationPayload(Order $order, string $txRef): array
+    {
+        if (strlen($txRef) > 20) {
+            throw new PaymentException('Chapa v2 merchant references cannot exceed 20 characters.', 422);
+        }
+        [$firstName, $lastName] = $this->splitName($order->buyer_name);
+        $customer = [
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'email' => $order->buyer_email,
+        ];
+        $phone = $this->internationalPhone($order->buyer_phone);
+        if ($phone) {
+            $customer['phone_number'] = $phone;
+        }
+        $returnUrl = (string) (config('services.chapa.return_url') ?: route('payment.chapa.return'));
+        if (! preg_match('/[?&](?:trx_ref|tx_ref|reference)=/', $returnUrl)) {
+            $returnUrl .= (str_contains($returnUrl, '?') ? '&' : '?').http_build_query(['trx_ref' => $txRef]);
+        }
+
+        return [
+            'amount' => $this->minorUnits($order->total_amount),
+            'currency' => $order->currency,
+            'merchant_reference' => $txRef,
+            'customer' => $customer,
+            'return_url' => $returnUrl,
+            'customization' => [
+                'title' => 'Kima Gifts',
+                'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
+            ],
+            'meta' => [
+                'order_id' => $order->order_number,
+                'payment_reason' => 'Kima occasion gift bundle and service tier order',
+            ],
+        ];
+    }
+
+    private function minorUnits(mixed $amount): int
+    {
+        if (! is_numeric($amount)) {
+            throw new PaymentException('A payment requires a valid order total.', 422);
+        }
+        $units = (int) round(((float) $amount) * 100);
+        if ($units < 100) {
+            throw new PaymentException('Chapa v2 requires a minimum payment of 1.00 in the order currency.', 422);
+        }
+
+        return $units;
+    }
+
+    /** @return array<string, mixed> */
+    private function normalizeV2Verification(array $data, array $body, PaymentTransaction $transaction): array
+    {
+        foreach (['amount', 'currency', 'status', 'merchant_reference'] as $field) {
+            if (! is_scalar($data[$field] ?? null)) {
+                throw new PaymentException('Chapa returned incomplete transaction details.', 422);
+            }
+        }
+        if (! is_numeric($data['amount']) || (float) $data['amount'] !== floor((float) $data['amount'])) {
+            throw new PaymentException('Chapa returned an invalid minor-unit transaction amount.', 422);
+        }
+        $mode = $data['mode'] ?? $body['mode'] ?? $transaction->mode;
+        $reference = $data['chapa_reference'] ?? '';
+        if (! is_scalar($mode) || ! is_scalar($reference)) {
+            throw new PaymentException('Chapa returned invalid transaction mode or reference details.', 422);
+        }
+
+        return [
+            'status' => strtolower((string) $data['status']),
+            'amount' => number_format(((float) $data['amount']) / 100, 2, '.', ''),
+            'currency' => strtoupper((string) $data['currency']),
+            'tx_ref' => (string) $data['merchant_reference'],
+            'mode' => strtolower((string) $mode),
+            'reference' => (string) $reference,
+        ];
+    }
+
+    private function initializationFailureReason($response, mixed $body, string $version, string $expectedMode): ?string
+    {
+        if (! $response->successful()) {
+            return 'http_error';
+        }
+        if (! is_array($body)) {
+            return 'invalid_json';
+        }
+        if (($body['status'] ?? null) !== 'success') {
+            return 'invalid_status';
+        }
+        if (! is_array($body['data'] ?? null)) {
+            return 'invalid_data';
+        }
+        $checkoutUrl = $body['data']['checkout_url'] ?? null;
+        if (! $this->validCheckoutUrl($checkoutUrl, $version)) {
+            return 'invalid_checkout_url';
+        }
+        $responseMode = $body['data']['mode'] ?? $body['mode'] ?? null;
+        if ($responseMode !== null && (! is_scalar($responseMode)
+            || ! hash_equals($expectedMode, strtolower((string) $responseMode)))) {
+            return 'mode_mismatch';
+        }
+        if ($version === 'v2' && ! $this->checkoutReference($checkoutUrl)) {
+            return 'missing_chapa_reference';
+        }
+
+        return null;
+    }
+
+    private function responseMessage(mixed $body): ?string
+    {
+        return is_array($body) && is_scalar($body['message'] ?? null)
+            ? substr(trim((string) $body['message']), 0, 500)
+            : null;
+    }
+
+    private function responseErrorCode(mixed $body): ?string
+    {
+        return is_array($body) && is_array($body['error'] ?? null) && is_scalar($body['error']['code'] ?? null)
+            ? substr((string) $body['error']['code'], 0, 100)
+            : null;
     }
 
     /** @return array{0: string, 1: string} */
@@ -401,6 +685,16 @@ class ChapaService
         }
 
         return strlen($digits) === 10 && preg_match('/^0[97]\d{8}$/', $digits) ? $digits : null;
+    }
+
+    private function internationalPhone(string $phone): ?string
+    {
+        $digits = preg_replace('/\D/', '', $phone) ?? '';
+        if (strlen($digits) === 10 && preg_match('/^0[97]\d{8}$/', $digits)) {
+            $digits = '251'.substr($digits, 1);
+        }
+
+        return strlen($digits) === 12 && preg_match('/^251[97]\d{8}$/', $digits) ? $digits : null;
     }
 
     /** @return array<int, array{key: string, value: string}> */

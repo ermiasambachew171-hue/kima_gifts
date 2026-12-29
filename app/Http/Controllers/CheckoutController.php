@@ -7,6 +7,7 @@ use App\Exceptions\PaymentException;
 use App\Models\Order;
 use App\Rules\ValidPhoneNumber;
 use App\Services\ChapaService;
+use App\Services\CustomerMailer;
 use App\Services\DemoPaymentService;
 use App\Services\OrderPricing;
 use App\Support\OrderAccess;
@@ -20,7 +21,7 @@ class CheckoutController extends Controller
     public function store(Request $request, OrderPricing $pricing, ChapaService $chapa, DemoPaymentService $demo)
     {
         $paymentGateway = $demo->available() ? 'demo' : 'chapa';
-        $order = $pricing->place($this->validatedData($request), $request->user()?->id, $paymentGateway);
+        $order = $this->placeOrder($request, $pricing, $paymentGateway);
         OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
             $request->session()->put('kima_clear_cart', true);
@@ -44,7 +45,7 @@ class CheckoutController extends Controller
     public function storeJson(Request $request, OrderPricing $pricing, ChapaService $chapa, DemoPaymentService $demo): JsonResponse
     {
         $paymentGateway = $demo->available() ? 'demo' : 'chapa';
-        $order = $pricing->place($this->validatedData($request), $request->user()?->id, $paymentGateway);
+        $order = $this->placeOrder($request, $pricing, $paymentGateway);
         OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
             return response()->json($this->payload($order, null));
@@ -68,9 +69,26 @@ class CheckoutController extends Controller
         }
     }
 
+    private function placeOrder(Request $request, OrderPricing $pricing, string $paymentGateway): Order
+    {
+        $user = $request->user();
+        abort_unless($user && $user->is_active, 403);
+
+        $order = $pricing->place($this->validatedData($request), $user->id, $paymentGateway);
+        if ($order->wasRecentlyCreated) {
+            // CustomerMailer contains transport failures so the saved order can
+            // still proceed to payment. Replays reuse the order without mail.
+            app(CustomerMailer::class)->orderReceived($order);
+        }
+
+        return $order;
+    }
+
     /** @return array<string, mixed> */
     private function validatedData(Request $request): array
     {
+        $user = $request->user();
+        abort_unless($user && $user->is_active, 403);
         $this->rejectLegacyFields($request);
         $data = $request->validate([
             'checkout_key' => ['required', 'uuid'],
@@ -118,6 +136,14 @@ class CheckoutController extends Controller
                     : 'Diaspora checkout must use USD.',
             ]);
         }
+
+        if (! hash_equals(strtolower($user->email), strtolower($data['buyer']['email']))) {
+            throw ValidationException::withMessages([
+                'buyer.email' => 'The buyer email must match your signed-in Kima account.',
+            ]);
+        }
+        $data['buyer']['name'] = $user->name;
+        $data['buyer']['email'] = strtolower($user->email);
 
         return $data;
     }

@@ -19,13 +19,17 @@ class MediaUploader
         }
 
         $mime = $file->getMimeType();
+        $size = $file->getSize();
+        if (! is_int($size) || $size < 1) {
+            throw new InvalidArgumentException('The uploaded file is empty or could not be read.');
+        }
 
         if (in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
-            if ($file->getSize() > config('kima.proof.image_max_bytes')) {
+            if ($size > config('kima.proof.image_max_bytes')) {
                 throw new InvalidArgumentException('Images must not exceed 8 MB.');
             }
 
-            return $this->images->optimize($file, $directory, disk: $disk);
+            return $this->storeImage($file, $directory, $disk);
         }
 
         $extension = match ($mime) {
@@ -34,12 +38,26 @@ class MediaUploader
             default => throw new InvalidArgumentException('Only JPEG, PNG, WebP, MP4, and MOV files are allowed.'),
         };
 
-        if ($file->getSize() > config('kima.proof.video_max_bytes')) {
+        if ($size > config('kima.proof.video_max_bytes')) {
             throw new InvalidArgumentException('Videos must not exceed 80 MB.');
         }
 
-        $path = $file->storeAs(trim($directory, '/'), Str::uuid().'.'.$extension, $disk);
-        if (! is_string($path) || $path === '') {
+        $path = trim($directory, '/').'/'.Str::uuid().'.'.$extension;
+        $stream = $this->readStream($file);
+
+        try {
+            $stored = Storage::disk($disk)->put(
+                $path,
+                $stream,
+                $disk === 'public' ? 'public' : 'private',
+            );
+        } finally {
+            fclose($stream);
+        }
+
+        // Livewire's TemporaryUploadedFile::storeAs() can return a path even
+        // when the underlying write failed. Check both the write and the object.
+        if (! $stored || ! Storage::disk($disk)->exists($path)) {
             throw new RuntimeException('The video could not be stored.');
         }
 
@@ -72,10 +90,69 @@ class MediaUploader
         } finally {
             fclose($stream);
         }
-        if (! $stored) {
+        if (! $stored || ! Storage::disk('public')->exists($target)) {
             throw new RuntimeException('The showcase media could not be stored.');
         }
 
         return $target;
+    }
+
+    private function storeImage(UploadedFile $file, string $directory, string $disk): string
+    {
+        // GD needs a local filename. Livewire temporary uploads may live on a
+        // remote disk, so stream them to a local temporary file when necessary.
+        if (! method_exists($file, 'readStream')) {
+            return $this->images->optimize($file, $directory, disk: $disk);
+        }
+
+        $temporaryPath = tempnam(sys_get_temp_dir(), 'kima-upload-');
+        if ($temporaryPath === false) {
+            throw new RuntimeException('The image could not be prepared for optimization.');
+        }
+
+        $input = $this->readStream($file);
+        $output = fopen($temporaryPath, 'wb');
+        if (! is_resource($output)) {
+            fclose($input);
+            @unlink($temporaryPath);
+            throw new RuntimeException('The image could not be prepared for optimization.');
+        }
+
+        try {
+            if (stream_copy_to_stream($input, $output) === false) {
+                throw new RuntimeException('The image could not be prepared for optimization.');
+            }
+        } finally {
+            fclose($input);
+            fclose($output);
+        }
+
+        try {
+            $localFile = new UploadedFile(
+                $temporaryPath,
+                $file->getClientOriginalName(),
+                $file->getMimeType(),
+                null,
+                true,
+            );
+
+            return $this->images->optimize($localFile, $directory, disk: $disk);
+        } finally {
+            @unlink($temporaryPath);
+        }
+    }
+
+    /** @return resource */
+    private function readStream(UploadedFile $file)
+    {
+        $stream = method_exists($file, 'readStream')
+            ? $file->readStream()
+            : fopen($file->getPathname(), 'rb');
+
+        if (! is_resource($stream)) {
+            throw new RuntimeException('The uploaded file could not be read.');
+        }
+
+        return $stream;
     }
 }

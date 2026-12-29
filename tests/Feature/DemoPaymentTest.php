@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\ChapaService;
 use App\Services\DemoPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,6 +29,9 @@ class DemoPaymentTest extends TestCase
         config()->set('services.chapa.public_key', null);
         Mail::fake();
         Http::preventStrayRequests();
+        $this->actingAs(User::factory()->create([
+            'name' => 'Buyer', 'email' => 'buyer@example.com', 'is_active' => true,
+        ]));
     }
 
     public function test_demo_gate_requires_local_explicit_test_mode_and_no_chapa_credentials(): void

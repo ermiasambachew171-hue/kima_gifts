@@ -39,7 +39,10 @@ return [
         'public_key' => env('CHAPA_PUBLIC_KEY'),
         'secret_key' => env('CHAPA_SECRET_KEY'),
         'webhook_secret' => env('CHAPA_WEBHOOK_SECRET'),
-        'base_url' => env('CHAPA_BASE_URL', 'https://api.chapa.co'),
+        // auto recognizes current CHAPA_TEST_/CHAPA_LIVE_ keys as v2 and
+        // legacy keys as v1. Set v1 or v2 explicitly to remove ambiguity.
+        'api_version' => env('CHAPA_API_VERSION', 'auto'),
+        'base_url' => env('CHAPA_BASE_URL'),
         'callback_url' => env('CHAPA_CALLBACK_URL'),
         'return_url' => env('CHAPA_RETURN_URL'),
         'webhook_url' => env('CHAPA_WEBHOOK_URL'),
@@ -48,6 +51,18 @@ return [
         // and blank Chapa public/secret keys at runtime.
         'demo_enabled' => env('CHAPA_DEMO_ENABLED', false),
         'timeout' => (int) env('CHAPA_TIMEOUT', 15),
+    ],
+
+    'recaptcha' => [
+        'site_key' => env('RECAPTCHA_SITE_KEY'),
+        'secret_key' => env('RECAPTCHA_SECRET_KEY'),
+        'score_threshold' => env('RECAPTCHA_SCORE_THRESHOLD', 0.5),
+        'allowed_hostnames' => array_values(array_filter(array_map(
+            fn (string $host): string => strtolower(trim($host)),
+            explode(',', (string) env('RECAPTCHA_ALLOWED_HOSTNAMES', '')),
+        ))),
+        'verify_url' => env('RECAPTCHA_VERIFY_URL', 'https://www.google.com/recaptcha/api/siteverify'),
+        'timeout' => (int) env('RECAPTCHA_TIMEOUT', 10),
     ],
 
 ];

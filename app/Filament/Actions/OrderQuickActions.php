@@ -5,9 +5,9 @@ namespace App\Filament\Actions;
 use App\Enums\ArtistBookingStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
-use App\Mail\OrderStatusUpdated;
 use App\Models\Artist;
 use App\Models\Order;
+use App\Services\CustomerMailer;
 use App\Services\ManualPaymentConfirmation;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
@@ -16,7 +16,6 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 
 class OrderQuickActions
@@ -49,7 +48,7 @@ class OrderQuickActions
                 );
 
                 if (($data['notify_customer'] ?? false) && $result['history']) {
-                    Mail::to($result['order']->buyer_email)->send(new OrderStatusUpdated($result['order'], $result['history']));
+                    app(CustomerMailer::class)->statusUpdated($result['order'], $result['history']);
                 }
 
                 Notification::make()

@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import IconLabel from '@/Components/UI/IconLabel.vue';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { router } from '@inertiajs/vue3';
+import { postProtected } from '@/Lib/recaptcha';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
 import LegalLink from '@/Components/UI/LegalLink.vue';
 import ClearBagButton from '@/Components/UI/ClearBagButton.vue';
+import CheckoutAccount from '@/Components/Checkout/CheckoutAccount.vue';
 import FormField from '@/Components/UI/FormField.vue';
 import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
 import PhoneField from '@/Components/UI/PhoneField.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
-import { CHECKOUT_DRAFT_KEY, useShop } from '@/Stores/useShop';
+import { CHECKOUT_DRAFT_KEY, CHECKOUT_STEP_KEY, useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
 import { tomorrowStoreDateInput } from '@/Lib/dateLocale';
 import { occasionExtrasError, selectionConfigurationError, tierRequiresArtist } from '@/Lib/selection';
@@ -70,6 +71,15 @@ function readCheckoutDraft(): CheckoutDraft {
     }
 }
 
+function readCheckoutStep(hasItems: boolean): number {
+    try {
+        const stored = Number(sessionStorage.getItem(CHECKOUT_STEP_KEY));
+        return hasItems && Number.isInteger(stored) && stored >= 1 && stored <= 3 ? stored : 1;
+    } catch {
+        return 1;
+    }
+}
+
 function emptyCheckoutForm(buyerMode: 'local' | 'diaspora', deliveryDate: string | null): CheckoutForm {
     return {
         buyerName: '', buyerEmail: '', buyerPhone: '', buyerCountry: buyerMode === 'local' ? 'Ethiopia' : '', buyerCity: 'Addis Ababa',
@@ -105,6 +115,9 @@ interface QuoteResponse {
 
 usePageTitle('Secure Checkout');
 const page = pageProps();
+const authenticatedUser = computed(() => page.auth?.user ?? null);
+const isAuthenticated = computed(() => !!authenticatedUser.value);
+const accountRequired = computed(() => !previewMode && !isAuthenticated.value);
 const demoPayment = computed(() => previewMode || page.paymentMode === 'demo');
 const paymentNoticeTitle = computed(() => previewMode ? t('Static preview simulation · no real payment') : t('Local demo checkout · no real payment'));
 const paymentNoticeBody = computed(() => previewMode
@@ -153,7 +166,14 @@ const quoteError = ref('');
 let quoteTimer: number | undefined;
 let quoteVersion = 0;
 const checkoutKey = ref(window.crypto.randomUUID());
-const step = ref(1);
+const step = ref(readCheckoutStep(state.items.length > 0));
+watch(step, (current) => {
+    try {
+        sessionStorage.setItem(CHECKOUT_STEP_KEY, String(current));
+    } catch {
+        // Authentication still preserves the form when storage is unavailable.
+    }
+}, { immediate: true });
 const errors = ref<Record<string, string>>({});
 const submitting = ref(false);
 const initialBuyerMode: 'local' | 'diaspora' = state.currency === 'USD' ? 'diaspora' : 'local';
@@ -161,7 +181,27 @@ const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
 const saveRecipient = ref(true);
 const phoneValidity = reactive({ buyer: false, recipient: false, alternate: true });
 const draft = readCheckoutDraft();
-const form = reactive<CheckoutForm>({ ...emptyCheckoutForm(initialBuyerMode, state.config.deliveryDate), ...draft, agree: false });
+const account = authenticatedUser.value;
+const accountDefaults = account ? {
+    buyerName: account.name,
+    buyerEmail: account.email,
+    ...(account.phone ? { buyerPhone: account.phone } : {}),
+    ...(account.country ? { buyerCountry: account.country } : {}),
+} : {};
+const form = reactive<CheckoutForm>({ ...emptyCheckoutForm(initialBuyerMode, state.config.deliveryDate), ...draft, ...accountDefaults, agree: false });
+
+watch(authenticatedUser, (user) => {
+    if (!user) return;
+    // A preserved guest draft may have used a different email from the account
+    // chosen on the embedded login/register form. Adopt the canonical identity
+    // as soon as Inertia shares the authenticated user, without resetting step,
+    // recipient, delivery, bag, or review state.
+    form.buyerName = user.name;
+    form.buyerEmail = user.email;
+    if (user.phone) form.buyerPhone = user.phone;
+    if (user.country) form.buyerCountry = user.country;
+    errors.value = {};
+});
 
 watch(() => form, (current) => {
     const value: Record<string, unknown> = { ...current };
@@ -180,7 +220,7 @@ watch(() => form.deliveryDate, (date) => { state.config.deliveryDate = date || n
 const minDate = tomorrowStoreDateInput();
 const hasShippableItems = computed(() => !!selectedPackage.value && !!selectedServicePackage.value && displayItems.value.length > 0);
 const canSubmit = computed(() => hasShippableItems.value && !configurationError.value && !submitting.value && !quoting.value
-    && (previewMode || quoteCurrent.value));
+    && (previewMode || (isAuthenticated.value && quoteCurrent.value)));
 const quoteItems = computed(() => state.items.filter((item) => !item.packageSlug).map((item) => ({
     product_id: item.product.id, quantity: item.quantity, options: item.selectedOptions,
 })));
@@ -401,6 +441,12 @@ async function submitOrder(): Promise<void> {
         navigate('/track-order?order=KG-DEMO-1001&demo=1');
         return;
     }
+    if (!previewMode && !isAuthenticated.value) {
+        step.value = 3;
+        errors.value.checkout = t('Sign in or create an account before continuing to payment. Your checkout details are saved.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+    }
     submitting.value = true;
     const quoteAccepted = quoteCurrent.value || await refreshQuote();
     if (!quoteAccepted || !quoteCurrent.value) {
@@ -408,7 +454,7 @@ async function submitOrder(): Promise<void> {
         submitting.value = false;
         return;
     }
-    router.post('/checkout', payload(), {
+    postProtected('checkout', '/checkout', payload(), {
         onError: (serverErrors) => {
             errors.value = Object.fromEntries(Object.entries(serverErrors).map(([key, value]) => [key, String(value)]));
             errors.value.checkout = String(Object.values(serverErrors)[0] ?? t('Please review your order details.'));
@@ -426,18 +472,21 @@ async function submitOrder(): Promise<void> {
         <section class="bg-ivory py-7 lg:py-10"><div class="site-container grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
             <div class="checkout-form min-w-0">
                 <p v-if="errors.checkout" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700" role="alert">{{ serverMessage(errors.checkout) }}</p>
+                <p v-if="page.flash?.success" class="mb-5 rounded-xl border border-emerald/20 bg-emerald/5 px-4 py-3 text-sm leading-6 text-emerald-dark" role="status">{{ t(page.flash.success) }}</p>
+                <p v-if="page.flash?.warning" class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800" role="alert">{{ t(page.flash.warning) }}</p>
                 <p v-if="previewMode" class="mb-5 rounded-xl border border-gold/35 bg-gold/10 px-4 py-3 text-xs leading-6 text-charcoal/65"><strong class="text-emerald-dark">{{ t('Static preview only:') }}</strong> {{ t('checkout and tracking use simulated browser data. Nothing is sent to Laravel or Chapa, and no real charge or purchase occurs.') }}</p>
 
                 <div v-if="step === 1" class="form-section p-5 sm:p-6" data-hero>
                     <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">{{ t('Who is sending this love?') }}</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ t('We’ll send order updates and the receipt to these details.') }}</p></div>
                     <div class="mb-5 grid grid-cols-2 rounded-xl bg-cream p-1"><button type="button" class="rounded-lg px-3 py-2.5 text-xs font-bold transition" :class="buyerMode === 'local' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('local')"><IconLabel :text="t('🇪🇹 Buying in Ethiopia')" icon="flag-et" /></button><button type="button" class="rounded-lg px-3 py-2.5 text-xs font-bold transition" :class="buyerMode === 'diaspora' ? 'bg-white text-emerald-dark shadow-sm' : 'text-charcoal/50'" @click="setBuyerMode('diaspora')"><IconLabel :text="t('🌍 Buying from abroad')" icon="globe" /></button></div>
                     <div class="grid gap-4 sm:grid-cols-2">
-                        <FormField label="Full name" for="buyer-name" required :error="serverMessage(errors.buyerName)" class="sm:col-span-2"><input id="buyer-name" v-model="form.buyerName" class="field" autocomplete="name" :placeholder="t('Your full name')" /></FormField>
-                        <FormField label="Email address" for="buyer-email" required :error="serverMessage(errors.buyerEmail)"><input id="buyer-email" v-model="form.buyerEmail" type="email" class="field" autocomplete="email" placeholder="you@example.com" /></FormField>
+                        <FormField label="Full name" for="buyer-name" required :error="serverMessage(errors.buyerName)" class="sm:col-span-2"><input id="buyer-name" v-model="form.buyerName" class="field" autocomplete="name" :placeholder="t('Your full name')" :readonly="isAuthenticated" /></FormField>
+                        <FormField label="Email address" for="buyer-email" required :error="serverMessage(errors.buyerEmail)"><input id="buyer-email" v-model="form.buyerEmail" type="email" class="field" autocomplete="email" placeholder="you@example.com" :readonly="isAuthenticated" /></FormField>
                         <FormField label="Phone / WhatsApp" for="buyer-phone" required :error="serverMessage(errors.buyerPhone)"><PhoneField id="buyer-phone" v-model="form.buyerPhone" :default-country="buyerPhoneCountry" :required="true" autocomplete="tel" :aria-label="t('Buyer phone or WhatsApp')" @validity="phoneValidity.buyer = $event" /></FormField>
                         <FormField label="Country" for="buyer-country" required :error="serverMessage(errors.buyerCountry)"><AppSelect id="buyer-country" v-model="form.buyerCountry" :options="countryOptions" :disabled="buyerMode === 'local'" placeholder="Select country" /></FormField>
                         <FormField label="City" for="buyer-city" optional><input id="buyer-city" v-model="form.buyerCity" class="field" autocomplete="address-level2" /></FormField>
                     </div>
+                    <p v-if="isAuthenticated" class="mt-3 text-xs leading-5 text-emerald-dark">{{ t('Ordering as {email}. Your account name and email are used for this order.', { email: authenticatedUser?.email ?? '' }) }}</p>
                     <div v-if="buyerMode === 'diaspora'" class="mt-5 rounded-xl border border-gold/30 bg-gold/10 p-3 text-[11px] leading-5 text-charcoal/65"><strong class="text-emerald-dark">{{ t('Paying from abroad?') }}</strong> {{ t('Your order switches to USD automatically. Your recipient still receives everything in Ethiopia.') }}</div>
                     <button type="button" class="btn-forest mt-6 w-full sm:w-auto" @click="nextStep"><IconLabel :text="t('Continue to Recipient →')" icon="arrow-right" /></button>
                 </div>
@@ -470,11 +519,13 @@ async function submitOrder(): Promise<void> {
                     <div class="mb-5"><h2 class="font-display text-2xl text-emerald-dark">{{ t('One last look') }}</h2><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ t('Review the occasion, recipient, and delivery details before continuing to payment.') }}</p></div>
                     <div class="grid gap-4 sm:grid-cols-2"><div class="rounded-xl bg-cream/60 p-4"><div class="mb-2 flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">{{ t('Buyer') }}</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 1">{{ t('Edit') }}</button></div><p class="text-sm">{{ form.buyerName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.buyerEmail }}<br />{{ form.buyerPhone }}<br />{{ form.buyerCity }}, {{ t(form.buyerCountry) }}</p></div><div class="rounded-xl bg-cream/60 p-4"><div class="mb-2 flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">{{ t('Recipient') }}</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 2">{{ t('Edit') }}</button></div><p class="text-sm">{{ form.recipientName }}</p><p class="mt-1 text-xs leading-5 text-charcoal/50">{{ form.recipientPhone }}<br />{{ form.address }}, {{ form.subCity }}<br />{{ t(form.deliveryCity) }}</p></div></div>
                     <div class="mt-4 rounded-xl border border-charcoal/10 p-4"><div class="flex justify-between"><h3 class="text-sm font-bold text-emerald-dark">{{ t('Occasion & delivery') }}</h3><button type="button" class="text-xs text-gold-dark underline" @click="step = 2">{{ t('Edit delivery') }}</button></div><p class="mt-2 text-sm font-semibold text-emerald-dark">{{ selectedOccasion?.name }} · {{ selectedPackage?.name }} · {{ selectedServicePackage?.name }}</p><p class="mt-2 text-sm">{{ formatDisplayDate(form.deliveryDate) }} · {{ form.deliveryTimeWindow }}</p><p v-if="form.giftMessage" class="mt-3 border-l-2 border-gold pl-4 font-display text-lg italic text-charcoal/65">“{{ form.giftMessage }}”</p></div>
-                    <div v-if="demoPayment" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4"><h3 class="text-sm font-bold text-emerald-dark">{{ paymentNoticeTitle }}</h3><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ paymentNoticeBody }}</p></div>
-                    <div v-else class="mt-5 rounded-xl border border-gold/30 bg-gold/5 p-4"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald text-lg text-gold"><IconLabel icon="diamond" /></span><div><h3 class="text-sm font-bold text-emerald-dark">{{ t('Pay securely with Chapa') }}</h3><p class="mt-1 text-[11px] leading-5 text-charcoal/50">{{ t('Card, mobile money, or bank transfer on Chapa’s secure checkout.') }}</p></div></div><div class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-charcoal/55"><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('ETB & USD supported') }} <span class="mx-1">·</span><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('Server-verified payment') }}</div></div>
-                    <label class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>{{ t('I confirm the recipient and delivery details are correct, and I agree to Kima’s') }} <LegalLink document="terms" class="font-semibold text-gold-dark underline">{{ t('terms') }}</LegalLink> {{ t('and') }} <LegalLink document="privacy" class="font-semibold text-gold-dark underline">{{ t('privacy policy') }}</LegalLink>{{ t('. They open here without clearing this form.') }}</span></label>
+                    <CheckoutAccount v-if="accountRequired" class="mt-5" :initial-name="form.buyerName" :initial-email="form.buyerEmail" :initial-phone="form.buyerPhone" :initial-country="form.buyerCountry" />
+                    <p v-else-if="isAuthenticated" class="mt-5 rounded-xl bg-emerald/5 px-4 py-3 text-xs leading-5 text-emerald-dark">{{ t('Your order will be attached to {email} and appear in your account history.', { email: authenticatedUser?.email ?? '' }) }}</p>
+                    <div v-if="!accountRequired && demoPayment" class="mt-5 rounded-xl border border-gold/40 bg-gold/10 p-4"><h3 class="text-sm font-bold text-emerald-dark">{{ paymentNoticeTitle }}</h3><p class="mt-1 text-xs leading-5 text-charcoal/60">{{ paymentNoticeBody }}</p></div>
+                    <div v-else-if="!accountRequired" class="mt-5 rounded-xl border border-gold/30 bg-gold/5 p-4"><div class="flex items-center gap-3"><span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald text-lg text-gold"><IconLabel icon="diamond" /></span><div><h3 class="text-sm font-bold text-emerald-dark">{{ t('Pay securely with Chapa') }}</h3><p class="mt-1 text-[11px] leading-5 text-charcoal/50">{{ t('Card, mobile money, or bank transfer on Chapa’s secure checkout.') }}</p></div></div><div class="mt-3 flex items-center gap-2 text-[11px] font-semibold text-charcoal/55"><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('ETB & USD supported') }} <span class="mx-1">·</span><span class="text-emerald"><IconLabel icon="check" /></span> {{ t('Server-verified payment') }}</div></div>
+                    <label v-if="!accountRequired" class="mt-5 flex items-start gap-3 text-xs leading-5 text-charcoal/60"><input v-model="form.agree" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-[#0d3b2e]" /><span>{{ t('I confirm the recipient and delivery details are correct, and I agree to Kima’s') }} <LegalLink document="terms" class="font-semibold text-gold-dark underline">{{ t('terms') }}</LegalLink> {{ t('and') }} <LegalLink document="privacy" class="font-semibold text-gold-dark underline">{{ t('privacy policy') }}</LegalLink>{{ t('. They open here without clearing this form.') }}</span></label>
                     <p v-if="errors.agree" class="field-error">{{ serverMessage(errors.agree) }}</p><p v-if="configurationError" class="field-error mt-4" role="alert">{{ t(configurationError) }} <AppLink :href="reviewHref" class="font-bold underline">{{ t('Review selection') }}</AppLink></p>
-                    <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2"><IconLabel :text="t('← Back')" icon="arrow-left" /></button><button type="button" class="btn-gold" :disabled="!canSubmit" @click="submitOrder">{{ submitting ? t('Preparing checkout…') : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }}<IconLabel icon="arrow-right" /></button></div>
+                    <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between"><button type="button" class="btn-outline" @click="step = 2"><IconLabel :text="t('← Back')" icon="arrow-left" /></button><button v-if="!accountRequired" type="button" class="btn-gold" :disabled="!canSubmit" @click="submitOrder">{{ submitting ? t('Preparing checkout…') : `${paymentButtonLabel} · ${formatMoney(total, state.currency)}` }}<IconLabel icon="arrow-right" /></button></div>
                 </div>
             </div>
 

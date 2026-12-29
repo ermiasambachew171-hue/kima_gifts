@@ -106,7 +106,14 @@ beforeEach(() => {
     document.body.appendChild(host);
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) });
     Object.defineProperty(window, 'scrollTo', { configurable: true, value: vi.fn() });
-    installCatalog();
+    installCatalog({}, {
+        auth: {
+            user: {
+                id: 42, name: 'Valid Buyer', email: 'valid@example.com',
+                phone: '+251911000000', country: 'Ethiopia',
+            },
+        },
+    });
     const shop = useShop();
     shop.clearCart();
     shop.state.currency = 'ETB';
@@ -351,6 +358,137 @@ describe('production occasion checkout server quotes', () => {
         await resolveQuote(quoteResponse('ETB', { package: { id: 999, name: 'Wrong bundle', unit_price: 1 } }));
         expect(host.textContent).toContain('The server returned a different occasion selection');
         expect(host.textContent).not.toContain('Server-verified total');
+    });
+
+    it('keeps guests in checkout and signs them in through the embedded account step', async () => {
+        const { deliveryDate } = selectStandard(true);
+        installCatalog({}, { auth: { user: null } });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
+
+        expect(host.textContent).toContain('Sign in or create an account');
+        expect(host.textContent).toContain('Your bag and delivery details will stay here');
+        expect([...host.querySelectorAll('button')].some((button) => button.textContent?.includes('Continue to Payment'))).toBe(false);
+        const password = host.querySelector<HTMLInputElement>('#checkout-login-password')!;
+        password.value = 'thoughtful-pass';
+        password.dispatchEvent(new Event('input'));
+        host.querySelector<HTMLFormElement>('form[data-checkout-login]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await nextTick();
+
+        expect(postMock).toHaveBeenCalledOnce();
+        expect(postMock.mock.calls[0]![0]).toBe('/login');
+        expect(postMock.mock.calls[0]![1]).toMatchObject({
+            email: 'valid@example.com', password: 'thoughtful-pass', redirect_to: '/checkout',
+        });
+        expect(postMock.mock.calls[0]![2]).toMatchObject({ preserveState: true, preserveScroll: true });
+        expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!)).toMatchObject({
+            recipientName: 'Valid Recipient', address: '24 Valid Avenue',
+        });
+    });
+
+    it('offers immediate registration without a verification barrier in the same checkout', async () => {
+        const { deliveryDate } = selectStandard(true);
+        installCatalog({}, { auth: { user: null } });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
+
+        const registerTab = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Create account')!;
+        registerTab.click();
+        await nextTick();
+        expect(host.textContent).toContain('No email verification is required');
+        expect(host.querySelector<HTMLInputElement>('#checkout-register-name')!.value).toBe('Valid Buyer');
+        expect(host.querySelector<HTMLInputElement>('#checkout-register-email')!.value).toBe('valid@example.com');
+        for (const [selector, value] of [['#checkout-register-password', 'thoughtful-pass'], ['#checkout-register-confirm', 'thoughtful-pass']] as const) {
+            const input = host.querySelector<HTMLInputElement>(selector)!;
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+        }
+        host.querySelector<HTMLFormElement>('form[data-checkout-register]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await nextTick();
+
+        expect(postMock).toHaveBeenCalledOnce();
+        expect(postMock.mock.calls[0]![0]).toBe('/register');
+        expect(postMock.mock.calls[0]![1]).toMatchObject({
+            name: 'Valid Buyer', email: 'valid@example.com',
+            password: 'thoughtful-pass', password_confirmation: 'thoughtful-pass', redirect_to: '/checkout',
+        });
+    });
+
+    it('prefills and locks buyer identity from the authenticated account', async () => {
+        const { deliveryDate } = selectStandard(true);
+        installCatalog({}, {
+            auth: {
+                user: {
+                    id: 77, name: 'Account Owner', email: 'owner@example.com',
+                    phone: '+251911000000', country: 'Ethiopia',
+                },
+            },
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('Account Owner');
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.readOnly).toBe(true);
+        expect(host.querySelector<HTMLInputElement>('#buyer-email')!.value).toBe('owner@example.com');
+        expect(host.querySelector<HTMLInputElement>('#buyer-email')!.readOnly).toBe(true);
+        expect(host.textContent).toContain('Ordering as owner@example.com');
+    });
+
+    it('adopts a different authenticated identity without resetting the preserved review', async () => {
+        const { deliveryDate } = selectStandard(true);
+        installCatalog({}, { auth: { user: null } });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
+        expect(host.textContent).toContain('valid@example.com');
+
+        installCatalog({}, {
+            auth: {
+                user: {
+                    id: 99, name: 'New Account Name', email: 'new-account@example.com',
+                    phone: '+251911000000', country: 'Ethiopia',
+                },
+            },
+            flash: { success: 'Welcome to Kima Gifts. Your account is ready and you can order now.' },
+        });
+        await flush();
+
+        expect(host.textContent).toContain('One last look');
+        expect(host.textContent).toContain('New Account Name');
+        expect(host.textContent).toContain('new-account@example.com');
+        expect(host.textContent).toContain('Valid Recipient');
+        expect(host.textContent).toContain('24 Valid Avenue');
+        expect(host.textContent).not.toContain('Sign in or create an account');
+        expect(host.textContent).toContain('Welcome to Kima Gifts. Your account is ready and you can order now.');
+
+        // Simulate a full page remount after the authentication redirect. The
+        // draft and review step must survive even without Inertia preserveState.
+        app?.unmount();
+        host.innerHTML = '';
+        await mountCheckout();
+        await resolveQuote();
+        expect(host.textContent).toContain('One last look');
+        expect(host.textContent).toContain('New Account Name');
+        expect(host.textContent).toContain('new-account@example.com');
+        expect(host.textContent).toContain('Valid Recipient');
+
+        expect(JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY)!)).toMatchObject({
+            buyerName: 'New Account Name', buyerEmail: 'new-account@example.com',
+            recipientName: 'Valid Recipient', address: '24 Valid Avenue',
+        });
+
+        const editBuyer = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Edit')!;
+        editBuyer.click();
+        await nextTick();
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.value).toBe('New Account Name');
+        expect(host.querySelector<HTMLInputElement>('#buyer-name')!.readOnly).toBe(true);
+        expect(host.querySelector<HTMLInputElement>('#buyer-email')!.value).toBe('new-account@example.com');
+        expect(host.querySelector<HTMLInputElement>('#buyer-email')!.readOnly).toBe(true);
     });
 });
 

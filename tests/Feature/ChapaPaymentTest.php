@@ -10,10 +10,13 @@ use App\Models\Category;
 use App\Models\Order;
 use App\Models\PaymentTransaction;
 use App\Models\Product;
+use App\Models\User;
 use App\Services\ChapaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use RuntimeException;
 use Tests\TestCase;
 
 class ChapaPaymentTest extends TestCase
@@ -30,6 +33,11 @@ class ChapaPaymentTest extends TestCase
         config()->set('services.chapa.callback_url', null);
         Mail::fake();
         Http::preventStrayRequests();
+        // Browser payment routes require an account. These legacy fixture
+        // orders still test explicit credential/session authorization.
+        $this->actingAs(User::factory()->create([
+            'email' => 'signed-in@example.com', 'is_active' => true,
+        ]));
     }
 
     public function test_initialization_uses_server_total_and_returns_only_chapa_checkout_url(): void
@@ -166,6 +174,35 @@ class ChapaPaymentTest extends TestCase
         $this->assertNotNull($order->inventory_committed_at);
         Http::assertSentCount(1);
         Mail::assertSent(OrderStatusUpdated::class, 1);
+        Mail::assertSent(OrderStatusUpdated::class, function (OrderStatusUpdated $mail) use ($order): bool {
+            $this->assertTrue($mail->hasTo('buyer@example.com'));
+            $this->assertSame("Kima order {$order->order_number}: Payment Confirmed", $mail->envelope()->subject);
+            $html = $mail->render();
+            $this->assertStringContainsString('Kima Gifts', $html);
+            $this->assertStringContainsString($order->order_number, $html);
+            $this->assertStringContainsString('Payment Confirmed', $html);
+
+            return true;
+        });
+    }
+
+    public function test_status_mail_failure_does_not_undo_a_verified_payment(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+        Mail::shouldReceive('to')->once()->with('buyer@example.com')->andThrow(new RuntimeException('SMTP unavailable'));
+        Log::shouldReceive('error')->once()->with(
+            'Customer email could not be sent',
+            \Mockery::on(fn (array $context): bool => ($context['type'] ?? null) === 'order_status_updated'
+                && ($context['order_id'] ?? null) === $order->id
+                && ($context['exception'] ?? null) === 'SMTP unavailable'),
+        );
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $paid->status);
+        $this->assertSame('paid', $transaction->fresh()->status);
     }
 
     public function test_verification_rejects_a_tampered_amount_without_fulfilling(): void
@@ -481,6 +518,222 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame('initialized', $transaction->fresh()->status);
     }
 
+    public function test_v1_initialization_accepts_a_documented_success_response_without_mode(): void
+    {
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.co/test-checkout'],
+        ])]);
+
+        $url = app(ChapaService::class)->initialize($order);
+
+        $this->assertSame('https://checkout.chapa.co/test-checkout', $url);
+        $this->assertDatabaseHas('payment_transactions', [
+            'order_id' => $order->id,
+            'mode' => 'test',
+            'api_version' => 'v1',
+            'status' => 'initialized',
+        ]);
+    }
+
+    public function test_initialization_logs_a_specific_safe_failure_reason(): void
+    {
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::response([
+            'status' => 'error',
+            'message' => 'Invalid API key',
+            'error' => ['code' => 'UNAUTHORIZED'],
+        ], 403)]);
+        Log::shouldReceive('warning')->once()->with(
+            'Chapa initialization rejected',
+            \Mockery::on(fn (array $context): bool => ($context['reason'] ?? null) === 'http_error'
+                && ($context['http_status'] ?? null) === 403
+                && ($context['chapa_error_code'] ?? null) === 'UNAUTHORIZED'
+                && ! str_contains(json_encode($context), 'secret-key')),
+        );
+
+        try {
+            app(ChapaService::class)->initialize($order);
+            $this->fail('An unauthorized initialization was accepted.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(502, $exception->httpStatus);
+        }
+    }
+
+    public function test_key_environment_mismatch_is_rejected_before_creating_an_attempt(): void
+    {
+        config()->set('services.chapa.secret_key', 'CHAPA_LIVE_secret');
+        config()->set('services.chapa.mode', 'test');
+        config()->set('services.chapa.api_version', 'auto');
+        $order = $this->createOrder();
+        Http::fake();
+
+        try {
+            app(ChapaService::class)->initialize($order);
+            $this->fail('A live key was accepted in test mode.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(503, $exception->httpStatus);
+            $this->assertStringContainsString('does not match CHAPA_MODE', $exception->getMessage());
+        }
+
+        Http::assertNothingSent();
+        $this->assertSame(0, $order->paymentTransactions()->count());
+    }
+
+    public function test_v2_initialization_uses_minor_units_idempotency_and_a_global_checkout_without_mode(): void
+    {
+        config()->set('services.chapa.secret_key', 'CHAPA_TEST_secret');
+        config()->set('services.chapa.api_version', 'auto');
+        // An old saved v1 host must not capture an auto-detected v2 request.
+        config()->set('services.chapa.base_url', 'https://api.chapa.co');
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::response([
+            'status' => 'success',
+            'data' => ['checkout_url' => 'https://checkout.chapa.global/CH0Vn2VASWCi'],
+        ])]);
+
+        $url = app(ChapaService::class)->initialize($order);
+
+        $transaction = $order->paymentTransactions()->firstOrFail();
+        $this->assertSame('https://checkout.chapa.global/CH0Vn2VASWCi', $url);
+        $this->assertSame(20, strlen($transaction->tx_ref));
+        $this->assertSame('v2', $transaction->api_version);
+        $this->assertSame('CH0Vn2VASWCi', $transaction->chapa_reference);
+        $this->assertSame('test', $transaction->mode);
+        Http::assertSent(function ($request) use ($transaction): bool {
+            return $request->method() === 'POST'
+                && $request->url() === 'https://api.chapa.global/v2/payments/hosted'
+                && $request->header('Authorization')[0] === 'Bearer CHAPA_TEST_secret'
+                && $request->header('Idempotency-Key')[0] === $transaction->tx_ref
+                && $request['amount'] === 250000
+                && $request['currency'] === 'ETB'
+                && $request['merchant_reference'] === $transaction->tx_ref
+                && $request['customer']['email'] === 'buyer@example.com'
+                && $request['customer']['phone_number'] === '251911000000'
+                && str_contains($request['return_url'], 'trx_ref='.rawurlencode($transaction->tx_ref));
+        });
+    }
+
+    public function test_failed_v2_initialization_reuses_the_same_attempt_and_idempotency_key(): void
+    {
+        config()->set('services.chapa.secret_key', 'CHAPA_TEST_secret');
+        config()->set('services.chapa.api_version', 'v2');
+        config()->set('services.chapa.base_url', 'https://api.chapa.global');
+        $order = $this->createOrder();
+        Http::fake(['*' => Http::sequence()
+            ->push(['status' => 'error', 'message' => 'Temporarily unavailable'], 500)
+            ->push(['status' => 'success', 'data' => ['checkout_url' => 'https://checkout.chapa.global/CHRETRY123']])]);
+
+        try {
+            app(ChapaService::class)->initialize($order);
+            $this->fail('The failed initialization was accepted.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(502, $exception->httpStatus);
+        }
+        $transaction = $order->paymentTransactions()->firstOrFail();
+        $reference = $transaction->tx_ref;
+        $this->assertSame('initialization_failed', $transaction->status);
+
+        $url = app(ChapaService::class)->initialize($order->fresh());
+
+        $this->assertSame('https://checkout.chapa.global/CHRETRY123', $url);
+        $this->assertSame(1, $order->paymentTransactions()->count());
+        $this->assertSame($reference, $transaction->fresh()->tx_ref);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+        $idempotencyKeys = [];
+        Http::assertSent(function ($request) use (&$idempotencyKeys): bool {
+            $idempotencyKeys[] = $request->header('Idempotency-Key')[0];
+
+            return true;
+        });
+        $this->assertSame([$reference, $reference], $idempotencyKeys);
+    }
+
+    public function test_v2_verification_uses_the_stored_version_and_validates_minor_units_and_references(): void
+    {
+        $order = $this->createOrder();
+        $transaction = $this->initializeV2($order);
+
+        $paid = app(ChapaService::class)->verifyAndRecord((string) $transaction->chapa_reference);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame(OrderStatus::PaymentConfirmed, $paid->status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+        $this->assertSame($transaction->chapa_reference, $paid->payment_reference);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET'
+            && $request->url() === 'https://api.chapa.global/v2/payments/CH0Vn2VASWCi/verify');
+    }
+
+    public function test_v2_verification_rejects_a_tampered_minor_unit_amount(): void
+    {
+        $order = $this->createOrder();
+        $transaction = $this->initializeV2($order, ['amount' => 100]);
+
+        try {
+            app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+            $this->fail('A mismatched v2 amount was accepted.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(422, $exception->httpStatus);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    public function test_v2_success_webhook_is_independently_verified_before_fulfillment(): void
+    {
+        $order = $this->createOrder();
+        $transaction = $this->initializeV2($order);
+        $json = json_encode([
+            'webhook_type' => 'payment',
+            'event' => 'payment.success',
+            'status' => 'success',
+            'mode' => 'test',
+            'currency' => 'ETB',
+            'amount' => '250000',
+            'merchant_reference' => $transaction->tx_ref,
+            'chapa_reference' => $transaction->chapa_reference,
+        ], JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256', $json, 'webhook-secret');
+
+        $response = $this->call('POST', '/webhooks/chapa', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_CHAPA_SIGNATURE' => $signature,
+        ], $json);
+
+        $response->assertOk()->assertJson(['received' => true, 'status' => 'paid']);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET'
+            && str_ends_with($request->url(), '/v2/payments/CH0Vn2VASWCi/verify'));
+    }
+
+    public function test_v2_webhook_status_alone_does_not_mark_an_order_paid_when_verification_is_pending(): void
+    {
+        $order = $this->createOrder();
+        $transaction = $this->initializeV2($order, [], 404);
+        $json = json_encode([
+            'webhook_type' => 'payment',
+            'event' => 'payment.success',
+            'status' => 'success',
+            'mode' => 'test',
+            'merchant_reference' => $transaction->tx_ref,
+            'chapa_reference' => $transaction->chapa_reference,
+        ], JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256', $json, 'webhook-secret');
+
+        $response = $this->call('POST', '/webhooks/chapa', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_CHAPA_SIGNATURE' => $signature,
+        ], $json);
+
+        $response->assertStatus(503)->assertJson(['received' => false]);
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
     /** @return array{0: Order, 1: PaymentTransaction} */
     private function createPaymentAttempt(): array
     {
@@ -522,6 +775,53 @@ class ChapaPaymentTest extends TestCase
         $order->histories()->create(['status' => OrderStatus::OrderReceived, 'public_note' => 'Order received.']);
 
         return $order;
+    }
+
+    /** @param array<string, mixed> $verificationOverrides */
+    private function initializeV2(Order $order, array $verificationOverrides = [], int $verificationStatus = 200): PaymentTransaction
+    {
+        config()->set('services.chapa.secret_key', 'CHAPA_TEST_secret');
+        config()->set('services.chapa.api_version', 'v2');
+        config()->set('services.chapa.base_url', 'https://api.chapa.global');
+        config()->set('services.chapa.mode', 'test');
+        $transaction = null;
+        Http::fake(function ($request) use (&$transaction, $verificationOverrides, $verificationStatus) {
+            if (str_ends_with($request->url(), '/v2/payments/hosted')) {
+                return Http::response([
+                    'status' => 'success',
+                    'data' => ['checkout_url' => 'https://checkout.chapa.global/CH0Vn2VASWCi'],
+                ]);
+            }
+            if ($verificationStatus !== 200) {
+                return Http::response(['status' => 'error', 'message' => 'Payment not found'], $verificationStatus);
+            }
+
+            return Http::response($this->v2Verification($transaction, $verificationOverrides));
+        });
+
+        app(ChapaService::class)->initialize($order);
+        $transaction = $order->paymentTransactions()->firstOrFail();
+
+        return $transaction;
+    }
+
+    /** @param array<string, mixed> $overrides
+     *  @return array<string, mixed>
+     */
+    private function v2Verification(PaymentTransaction $transaction, array $overrides = []): array
+    {
+        return [
+            'status' => 'success',
+            'message' => 'Payment verification result',
+            'data' => array_merge([
+                'status' => 'SUCCESS',
+                'amount' => 250000,
+                'currency' => 'ETB',
+                'merchant_reference' => $transaction->tx_ref,
+                'chapa_reference' => $transaction->chapa_reference,
+                'payment_method' => 'telebirr',
+            ], $overrides),
+        ];
     }
 
     /** @return array<string, mixed> */

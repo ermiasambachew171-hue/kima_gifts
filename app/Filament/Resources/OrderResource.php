@@ -17,6 +17,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ViewField;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
@@ -85,6 +86,10 @@ class OrderResource extends Resource
                     TextInput::make('chapa_tx_ref')->disabled()->dehydrated(false),
                     TextInput::make('chapa_reference')->disabled()->dehydrated(false),
                 ]),
+                Tabs\Tab::make('Tracking')->schema([
+                    ViewField::make('tracking_timeline')
+                        ->hiddenLabel()->view('filament.orders.tracking-timeline')->dehydrated(false)->columnSpanFull(),
+                ]),
                 Tabs\Tab::make('Profitability')->columns(2)->schema(OrderWorkflowActions::costSchema()),
             ])->columnSpanFull(),
         ]);
@@ -132,6 +137,10 @@ class OrderResource extends Resource
                     TextEntry::make('net_profit')->state(fn (Order $record): string => $record->currency.' '.number_format($record->netProfit(), 2)),
                     TextEntry::make('profit_margin')->state(fn (Order $record): string => $record->profitMargin().'%'),
                 ]),
+                Tabs\Tab::make('Tracking')->schema([
+                    ViewEntry::make('tracking_timeline')
+                        ->hiddenLabel()->view('filament.orders.tracking-timeline')->columnSpanFull(),
+                ]),
                 Tabs\Tab::make('Delivery proof')->schema([
                     ViewEntry::make('proof_media_paths')->view('filament.orders.proof-media')->columnSpanFull(),
                 ]),
@@ -169,6 +178,7 @@ class OrderResource extends Resource
                 OrderQuickActions::assignDelivery(),
                 OrderQuickActions::updateArtistBooking(),
                 OrderWorkflowActions::uploadProof(),
+                OrderWorkflowActions::cancelOrder(),
             ])->label('Quick actions')->icon('heroicon-o-bolt')->color('gray'),
         ]);
     }

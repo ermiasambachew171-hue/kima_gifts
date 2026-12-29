@@ -4,9 +4,12 @@ namespace Tests\Unit;
 
 use App\Services\MediaUploader;
 use App\Support\Media;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
+use Mockery;
+use RuntimeException;
 use Tests\TestCase;
 
 class MediaUploaderTest extends TestCase
@@ -108,6 +111,56 @@ class MediaUploaderTest extends TestCase
         $this->assertSame('private-proof-bytes', Storage::disk('local')->get('proof/reaction.webp'));
         $this->assertSame('private-proof-bytes', Storage::disk('public')->get($publicPath));
         Storage::disk('public')->assertMissing('proof/reaction.webp');
+    }
+
+    public function test_image_write_is_verified_on_the_filesystem(): void
+    {
+        $path = $this->pngFixture(20, 20);
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->once()->andReturnTrue();
+        $disk->shouldReceive('exists')->once()->andReturnFalse();
+        Storage::set('local', $disk);
+
+        try {
+            $this->expectException(RuntimeException::class);
+            $this->expectExceptionMessage('The optimized image could not be stored.');
+            app(MediaUploader::class)->store(
+                new UploadedFile($path, 'proof.png', 'image/png', null, true),
+                'proof',
+                'local',
+            );
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_video_write_is_verified_on_the_filesystem(): void
+    {
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->once()->andReturnTrue();
+        $disk->shouldReceive('exists')->once()->andReturnFalse();
+        Storage::set('local', $disk);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('The video could not be stored.');
+        app(MediaUploader::class)->store(
+            new UploadedFile(public_path('media/kima-hero.mp4'), 'proof.mp4', 'video/mp4', null, true),
+            'proof',
+            'local',
+        );
+    }
+
+    public function test_showcase_copy_is_verified_on_the_filesystem(): void
+    {
+        Storage::disk('local')->put('proof/reaction.webp', 'private-proof-bytes');
+        $disk = Mockery::mock(FilesystemAdapter::class);
+        $disk->shouldReceive('put')->once()->andReturnTrue();
+        $disk->shouldReceive('exists')->once()->andReturnFalse();
+        Storage::set('public', $disk);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('The showcase media could not be stored.');
+        app(MediaUploader::class)->copyProofToShowcase('proof/reaction.webp');
     }
 
     private function pngFixture(int $width, int $height, bool $complete = true): string

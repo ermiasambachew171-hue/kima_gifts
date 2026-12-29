@@ -3,11 +3,12 @@
 namespace App\Filament\Actions;
 
 use App\Enums\OrderStatus;
-use App\Mail\OrderStatusUpdated;
 use App\Models\Order;
 use App\Models\TestimonialShowcase;
+use App\Services\CustomerMailer;
 use App\Services\MediaUploader;
 use App\Services\OrderWorkflow;
+use App\Services\ProofUploadRegistry;
 use Filament\Actions\Action;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Placeholder;
@@ -16,11 +17,12 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use RuntimeException;
 
 class OrderWorkflowActions
 {
@@ -31,6 +33,8 @@ class OrderWorkflowActions
             ->icon('heroicon-o-arrow-right-circle')
             ->color('primary')
             ->visible(fn (Order $record): bool => $record->status->next() !== null && (auth()->user()?->can('advance_order_stage') ?? false))
+            ->modalDescription(fn (Order $record): string => 'Guided sequence: '.collect(OrderStatus::trackingStages())->map(fn (OrderStatus $status): string => $status->label())->implode(' → ').'. Only '.$record->status->next()?->label().' can be submitted from the current stage; use Cancel Order separately if needed.')
+            ->modalSubmitActionLabel(fn (Order $record): string => 'Move to '.$record->status->next()?->label())
             ->schema([
                 Textarea::make('public_note')->label('Customer-facing note')
                     ->default(fn (Order $record): ?string => $record->status->next()?->publicNote())
@@ -39,6 +43,7 @@ class OrderWorkflowActions
                 Toggle::make('notify_customer')->label('Email the customer')->default(false),
             ])
             ->action(function (Order $record, array $data): void {
+                abort_unless(auth()->user()?->can('advance_order_stage') ?? false, 403);
                 $history = app(OrderWorkflow::class)->advance(
                     $record,
                     $data['public_note'] ?? null,
@@ -47,7 +52,7 @@ class OrderWorkflowActions
                 );
 
                 if ($data['notify_customer'] ?? false) {
-                    Mail::to($record->buyer_email)->send(new OrderStatusUpdated($record->fresh(), $history));
+                    app(CustomerMailer::class)->statusUpdated($record->fresh(), $history);
                 }
 
                 Notification::make()->success()->title('Order moved to '.$record->fresh()->status->label())->send();
@@ -61,11 +66,30 @@ class OrderWorkflowActions
             ->icon('heroicon-o-camera')
             ->color('warning')
             ->visible(fn (): bool => auth()->user()?->can('upload_delivery_proof') ?? false)
+            ->fillForm(fn (Order $record): array => [
+                'proof_media_paths' => [],
+                'publish_to_showcase' => false,
+                'showcase_title' => 'A Kima surprise · '.$record->order_number,
+                'showcase_quote' => '',
+                'showcase_consent' => false,
+            ])
             ->schema([
                 FileUpload::make('proof_media_paths')->label('Photos or videos')->multiple()->required()->maxFiles(6)
                     ->disk('local')->directory('proof')->maxSize(81920)
                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'])
-                    ->saveUploadedFileUsing(fn (UploadedFile $file): string => app(MediaUploader::class)->store($file, 'proof', 'local'))
+                    ->preventFilePathTampering(
+                        allowFilePathUsing: fn (string $file, Order $record): bool => app(ProofUploadRegistry::class)->allows($record, $file),
+                    )
+                    ->saveUploadedFileUsing(function (TemporaryUploadedFile $file, Order $record): string {
+                        try {
+                            return app(ProofUploadRegistry::class)->store($file, $record);
+                        } catch (InvalidArgumentException $exception) {
+                            throw ValidationException::withMessages(['proof_media_paths' => $exception->getMessage()]);
+                        } catch (RuntimeException $exception) {
+                            report($exception);
+                            throw ValidationException::withMessages(['proof_media_paths' => 'The file could not be stored. Please try again.']);
+                        }
+                    })
                     ->helperText('Private delivery proof. Images are resized and compressed with GD. Maximum: 8 MB per image or 80 MB per video.')
                     ->columnSpanFull(),
                 Toggle::make('publish_to_showcase')->label('Approve and publish to Captured Moments Showcase')->live()->default(false)
@@ -81,11 +105,17 @@ class OrderWorkflowActions
                     ->columnSpanFull(),
             ])
             ->action(function (Order $record, array $data): void {
+                abort_unless(auth()->user()?->can('upload_delivery_proof') ?? false, 403);
                 $publish = (bool) ($data['publish_to_showcase'] ?? false);
-                $newPaths = array_values($data['proof_media_paths'] ?? []);
+                $submittedPaths = $data['proof_media_paths'] ?? [];
+                if (! is_array($submittedPaths)) {
+                    throw ValidationException::withMessages(['proof_media_paths' => 'Upload between one and six proof files.']);
+                }
+                $newPaths = array_values($submittedPaths);
                 if (count($newPaths) < 1 || count($newPaths) > 6) {
                     throw ValidationException::withMessages(['proof_media_paths' => 'Upload between one and six proof files.']);
                 }
+                app(ProofUploadRegistry::class)->validate($record, $newPaths);
                 if ($publish && ! ($data['showcase_consent'] ?? false)) {
                     throw ValidationException::withMessages([
                         'showcase_consent' => 'Explicit customer consent is required before public showcase publication.',
@@ -93,17 +123,18 @@ class OrderWorkflowActions
                 }
 
                 DB::transaction(function () use ($record, $data, $publish, $newPaths): void {
-                    $record->proof_media_paths = array_values(array_unique([
-                        ...($record->proof_media_paths ?? []), ...$newPaths,
+                    $locked = Order::query()->whereKey($record->id)->lockForUpdate()->firstOrFail();
+                    $locked->proof_media_paths = array_values(array_unique([
+                        ...($locked->proof_media_paths ?? []), ...$newPaths,
                     ]));
-                    $record->save();
+                    $locked->save();
 
                     $internalNote = 'Proof uploaded by '.auth()->user()?->name;
                     if ($publish) {
                         $internalNote .= '; public showcase consent and approval confirmed by '.auth()->user()?->name;
                     }
-                    $record->histories()->create([
-                        'status' => $record->status,
+                    $locked->histories()->create([
+                        'status' => $locked->status,
                         'public_note' => 'New delivery or reaction proof has been added.',
                         'internal_note' => $internalNote,
                         'changed_by' => auth()->id(),
@@ -111,13 +142,13 @@ class OrderWorkflowActions
 
                     if ($publish) {
                         $mediaPath = app(MediaUploader::class)->copyProofToShowcase($newPaths[0]);
-                        TestimonialShowcase::updateOrCreate(['order_id' => $record->id], [
+                        TestimonialShowcase::updateOrCreate(['order_id' => $locked->id], [
                             'title' => $data['showcase_title'],
-                            'customer_name' => $record->buyer_name,
-                            'customer_location' => $record->buyer_country,
-                            'recipient_city' => $record->delivery_city,
-                            'surprise_tier' => $record->servicePackage?->tier_level ?? 'standard',
-                            'artist_id' => $record->artist_id,
+                            'customer_name' => $locked->buyer_name,
+                            'customer_location' => $locked->buyer_country,
+                            'recipient_city' => $locked->delivery_city,
+                            'surprise_tier' => $locked->servicePackage?->tier_level ?? 'standard',
+                            'artist_id' => $locked->artist_id,
                             'quote' => $data['showcase_quote'],
                             'rating' => 5,
                             'media_type' => preg_match('/\.(mp4|mov)$/i', $mediaPath) ? 'video' : 'photo',
@@ -128,6 +159,7 @@ class OrderWorkflowActions
                     }
                 });
 
+                app(ProofUploadRegistry::class)->forget($record, $newPaths);
                 Notification::make()->success()->title('Delivery proof saved successfully')->send();
             });
     }
@@ -159,20 +191,27 @@ class OrderWorkflowActions
             ->requiresConfirmation()
             ->modalDescription('Cancelling restocks committed inventory once. It does not issue a payment refund; complete any refund separately with Chapa.')
             ->schema([
-                Textarea::make('internal_note')->required()->rows(3),
-                Toggle::make('notify_customer')->default(true),
+                Textarea::make('public_note')->label('Customer-facing note (optional)')
+                    ->default(OrderStatus::Cancelled->publicNote())->rows(3),
+                Textarea::make('internal_note')->label('Cancellation reason (internal audit note)')->required()->rows(3),
+                Toggle::make('notify_customer')->label('Email the customer')->default(true),
             ])
             ->action(function (Order $record, array $data): void {
+                abort_unless(auth()->user()?->can('update_order') ?? false, 403);
                 $history = DB::transaction(function () use ($record, $data) {
                     $locked = Order::query()->whereKey($record->id)->lockForUpdate()->firstOrFail();
 
                     return app(OrderWorkflow::class)->transition(
-                        $locked, OrderStatus::Cancelled, null, $data['internal_note'], auth()->id(),
+                        $locked,
+                        OrderStatus::Cancelled,
+                        $data['public_note'] ?? OrderStatus::Cancelled->publicNote(),
+                        $data['internal_note'],
+                        auth()->id(),
                     );
                 });
 
                 if ($data['notify_customer'] ?? false) {
-                    Mail::to($record->buyer_email)->send(new OrderStatusUpdated($record->fresh(), $history));
+                    app(CustomerMailer::class)->statusUpdated($record->fresh(), $history);
                 }
 
                 Notification::make()->warning()->title('Order cancelled')->send();

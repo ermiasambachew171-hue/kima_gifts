@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Rules\ValidPhoneNumber;
+use App\Services\CustomerMailer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,9 +17,11 @@ use Inertia\Response;
 
 class AuthController extends Controller
 {
-    public function showLogin(): Response
+    public function showLogin(Request $request): Response
     {
-        return Inertia::render('Login');
+        return Inertia::render('Login', [
+            'redirectTo' => $this->safeRedirectPath($request->query('redirect_to')),
+        ]);
     }
 
     public function login(Request $request): RedirectResponse
@@ -27,6 +30,7 @@ class AuthController extends Controller
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
             'remember' => ['nullable', 'boolean'],
+            'redirect_to' => ['nullable', 'string', 'max:2000'],
         ]);
         $key = Str::lower($data['email']).'|'.$request->ip();
 
@@ -42,12 +46,14 @@ class AuthController extends Controller
         RateLimiter::clear($key);
         $request->session()->regenerate();
 
-        return redirect()->intended(route('dashboard'));
+        return $this->authenticatedRedirect($request);
     }
 
-    public function showRegister(): Response
+    public function showRegister(Request $request): Response
     {
-        return Inertia::render('Register');
+        return Inertia::render('Register', [
+            'redirectTo' => $this->safeRedirectPath($request->query('redirect_to')),
+        ]);
     }
 
     public function register(Request $request): RedirectResponse
@@ -58,21 +64,31 @@ class AuthController extends Controller
             'phone' => ['nullable', 'string', 'max:32', new ValidPhoneNumber],
             'country' => ['nullable', 'string', 'max:80'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'redirect_to' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $user = User::create([
             'name' => $data['name'],
-            'email' => $data['email'],
+            'email' => strtolower($data['email']),
             'phone' => $data['phone'] ?? null,
             'country' => $data['country'] ?? null,
             'password' => Hash::make($data['password']),
             'is_active' => true,
+            // Deliberately no verification barrier: customers may order now.
+            'email_verified_at' => null,
         ]);
 
         Auth::login($user);
         $request->session()->regenerate();
+        $welcomeSent = app(CustomerMailer::class)->welcome($user);
 
-        return redirect()->route('dashboard')->with('success', 'Welcome to Kima Gifts.');
+        $redirect = $this->authenticatedRedirect($request)
+            ->with('success', 'Welcome to Kima Gifts. Your account is ready and you can order now.');
+        if (! $welcomeSent) {
+            $redirect->with('warning', 'Your account was created, but the welcome email could not be sent. You can still order now.');
+        }
+
+        return $redirect;
     }
 
     public function logout(Request $request): RedirectResponse
@@ -82,5 +98,25 @@ class AuthController extends Controller
         $request->session()->regenerateToken();
 
         return redirect()->route('home');
+    }
+
+    private function authenticatedRedirect(Request $request): RedirectResponse
+    {
+        $path = $this->safeRedirectPath($request->input('redirect_to'));
+
+        return $path ? redirect()->to($path) : redirect()->intended(route('dashboard'));
+    }
+
+    private function safeRedirectPath(mixed $path): ?string
+    {
+        if (! is_string($path) || $path === '' || ! str_starts_with($path, '/')
+            || str_starts_with($path, '//') || str_contains($path, '\\')
+            || preg_match('/[\r\n]/', $path)) {
+            return null;
+        }
+
+        $parts = parse_url($path);
+
+        return is_array($parts) && ! isset($parts['scheme']) && ! isset($parts['host']) ? $path : null;
     }
 }

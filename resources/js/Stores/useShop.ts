@@ -8,6 +8,7 @@ import { previewMode } from '@/Lib/environment';
 
 const STORAGE_KEY = 'kima-cart-v1';
 export const CHECKOUT_DRAFT_KEY = 'kima-checkout-draft-v1';
+export const CHECKOUT_STEP_KEY = 'kima-checkout-step-v1';
 const CURRENCY_KEY = 'kima-currency';
 export const SURPRISE_CONFIG_STORAGE_KEY = 'kima-surprise-config-v1';
 
@@ -397,6 +398,7 @@ export function useShop() {
         state.mutationError = null;
         try {
             sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
+            sessionStorage.removeItem(CHECKOUT_STEP_KEY);
         } catch {
             // Storage can be unavailable in hardened browser contexts.
         }

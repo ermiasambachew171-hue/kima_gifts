@@ -9,8 +9,10 @@ class OrderAccess
 {
     public static function allows(Request $request, Order $order, ?string $email = null, ?string $phone = null): bool
     {
-        if ($request->user() && $order->user_id && (int) $order->user_id === (int) $request->user()->id) {
-            return true;
+        // Once an order belongs to an account, neither contact details nor a
+        // session grant from a previous login can authorize a different user.
+        if ($request->user() && $order->user_id) {
+            return (int) $order->user_id === (int) $request->user()->id;
         }
         if ($request->hasSession()
             && (int) $request->session()->get('kima_order_access') === (int) $order->id) {

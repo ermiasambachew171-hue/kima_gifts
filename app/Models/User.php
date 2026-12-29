@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Notifications\ResetPasswordNotification;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
@@ -34,6 +35,11 @@ class User extends Authenticatable implements FilamentUser
         return $this->is_active && $this->hasAnyRole([
             'super_admin', 'operations_manager', 'catalog_artist_manager', 'finance_auditor',
         ]);
+    }
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new ResetPasswordNotification($token));
     }
 
     public function orders(): HasMany

@@ -28,8 +28,20 @@ class OrderPricing
         'addon_id', 'addon_ids', 'addons', 'addons_fee', 'package_addon_ids', 'package_addons',
     ];
 
-    public function place(array $data, ?int $userId, string $paymentGateway = 'chapa'): Order
+    public function place(array $data, int $userId, string $paymentGateway = 'chapa'): Order
     {
+        $customer = User::query()->whereKey($userId)->where('is_active', true)->first();
+        if (! $customer) {
+            throw ValidationException::withMessages(['checkout' => 'Sign in to an active Kima account before placing an order.']);
+        }
+        $buyerEmail = strtolower(trim((string) ($data['buyer']['email'] ?? '')));
+        if ($buyerEmail === '' || ! hash_equals(strtolower((string) $customer->email), $buyerEmail)) {
+            throw ValidationException::withMessages(['buyer.email' => 'The buyer email must match your signed-in Kima account.']);
+        }
+        // The service is also called directly by tests and other server-side
+        // flows, so account identity cannot be enforced only by the controller.
+        $data['buyer']['name'] = $customer->name;
+        $data['buyer']['email'] = strtolower((string) $customer->email);
         if (! in_array($paymentGateway, ['chapa', 'demo'], true)) {
             throw ValidationException::withMessages(['checkout' => 'Unsupported payment flow.']);
         }
@@ -56,7 +68,7 @@ class OrderPricing
                 if (! blank($data['checkout_key'] ?? null)) {
                     $existing = Order::where('checkout_key', $data['checkout_key'])->lockForUpdate()->first();
                     if ($existing) {
-                        return $this->reuseExisting($existing, $checkoutHash);
+                        return $this->reuseExisting($existing, $checkoutHash, $userId);
                     }
                 }
 
@@ -137,7 +149,9 @@ class OrderPricing
                     );
                 }
 
-                return $order->fresh(['occasion', 'package', 'servicePackage', 'artist', 'items', 'histories']);
+                // Keep wasRecentlyCreated true so the controller sends the
+                // order-request email once; idempotent replays use fresh().
+                return $order->load(['occasion', 'package', 'servicePackage', 'artist', 'items', 'histories']);
             });
         } catch (QueryException $exception) {
             if (! in_array((string) $exception->getCode(), ['23000', '23505'], true)
@@ -150,13 +164,13 @@ class OrderPricing
                 throw $exception;
             }
 
-            return $this->reuseExisting($existing, $checkoutHash);
+            return $this->reuseExisting($existing, $checkoutHash, $userId);
         }
     }
 
-    private function reuseExisting(Order $existing, string $checkoutHash): Order
+    private function reuseExisting(Order $existing, string $checkoutHash, int $userId): Order
     {
-        if (! hash_equals((string) $existing->checkout_hash, $checkoutHash)) {
+        if ((int) $existing->user_id !== $userId || ! hash_equals((string) $existing->checkout_hash, $checkoutHash)) {
             throw ValidationException::withMessages(['checkout_key' => 'This checkout session has changed. Please review your order again.']);
         }
 

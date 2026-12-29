@@ -74,7 +74,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa'): Promise<void> {
+async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa', orderOverrides: Record<string, unknown> = {}): Promise<void> {
     installCatalog({}, {
         trackingOrder: {
             orderNumber: 'KG-TEST-1001', status: 'order_received', statusLabel: 'Order Received',
@@ -83,6 +83,7 @@ async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa'): Promise
             deliveryDate: '2026-12-20', deliveryTimeWindow: '10:00 - 12:00',
             occasion: 'Gena / Christmas', giftBundle: 'Gena / Christmas Family Bundle', serviceTier: 'Standard Surprise',
             artistName: null, artistAvatar: null, artistService: null, proofMedia: [], history: [],
+            ...orderOverrides,
         },
         flash: {}, errors: {},
     });
@@ -134,6 +135,29 @@ describe('production tracking payment verification', () => {
         expect(shop.state.items).toHaveLength(1);
         expect(visitMock).not.toHaveBeenCalled();
         expect(host.textContent).toContain('Still pending.');
+    });
+
+    it('keeps cancelled tracking terminal and preserves the last audited stage', async () => {
+        await mountTracking('chapa', {
+            status: 'cancelled', statusLabel: 'Cancelled', paymentStatus: 'pending',
+            history: [
+                { status: 'order_received', label: 'Order Received', note: 'Order received.', createdAt: '2026-12-18T09:00:00Z' },
+                { status: 'payment_confirmed', label: 'Payment Confirmed', note: 'Payment confirmed.', createdAt: '2026-12-18T09:05:00Z' },
+                { status: 'order_accepted', label: 'Order Accepted', note: 'Accepted by operations.', createdAt: '2026-12-18T10:00:00Z' },
+                { status: 'cancelled', label: 'Cancelled', note: 'Customer requested cancellation.', createdAt: '2026-12-18T11:00:00Z' },
+            ],
+        });
+
+        expect(host.textContent).toContain('This order was cancelled.');
+        expect(host.textContent).toContain('Its tracking sequence is closed.');
+        expect(host.textContent).toContain('Accepted by operations.');
+        expect(host.textContent).toContain('Not reached because this order was cancelled.');
+        expect(host.textContent).toContain('Not reached');
+        expect(host.textContent).toContain('Order journey');
+        expect(host.textContent).not.toContain('Live order journey');
+        expect(host.textContent).not.toContain('Check payment status');
+        expect(host.textContent).not.toContain('Retry Secure Payment');
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('does not offer or execute Chapa checks for a manual payment', async () => {

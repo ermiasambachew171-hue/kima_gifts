@@ -29,6 +29,7 @@ interface PageProps {
     currency?: 'ETB' | 'USD';
     auth?: { user?: { id: number; name: string; email: string; phone?: string | null; country?: string | null } | null };
     paymentMode?: 'chapa' | 'demo';
+    recaptcha?: { siteKey?: string | null };
     demoOrder?: {
         id: number; orderNumber: string; paymentStatus: string; statusLabel: string; currency: 'ETB' | 'USD';
         occasion?: { name: string; translations?: { am?: { name?: string } } } | null;
@@ -73,7 +74,7 @@ interface PageProps {
         translations?: { am?: { occasion?: string; giftBundle?: string; serviceTier?: string; artistName?: string; artistService?: string } };
     };
     errors?: Record<string, string[]>;
-    flash?: { success?: string | null; error?: string | null; clear_cart?: boolean };
+    flash?: { success?: string | null; error?: string | null; warning?: string | null; status?: string | null; clear_cart?: boolean };
 }
 
 type TranslatableRecord = TranslatableContent & { id: number };

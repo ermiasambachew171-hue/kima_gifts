@@ -8,6 +8,7 @@ use App\Models\Occasion;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\SurprisePackage;
+use App\Models\User;
 use App\Services\OrderPricing;
 use App\Support\StorefrontData;
 use Illuminate\Database\QueryException;
@@ -41,6 +42,8 @@ class OccasionBundlePricingTest extends TestCase
 
     private Occasion $occasion;
 
+    private User $customer;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -50,6 +53,10 @@ class OccasionBundlePricingTest extends TestCase
         config()->set('services.chapa.mode', 'test');
         config()->set('services.chapa.callback_url', null);
         Http::preventStrayRequests();
+        $this->customer = User::factory()->create([
+            'name' => 'Buyer', 'email' => 'buyer@example.com', 'is_active' => true,
+        ]);
+        $this->actingAs($this->customer);
 
         $this->included = $this->fixtureProduct([
             'name' => 'Included Sheep', 'slug' => 'included-sheep',
@@ -322,7 +329,7 @@ class OccasionBundlePricingTest extends TestCase
             ],
         ]))->assertUnprocessable()->assertJsonValidationErrors('items.1.quantity');
 
-        $order = app(OrderPricing::class)->place($this->checkoutPayload(['items' => $items]), null, 'demo');
+        $order = app(OrderPricing::class)->place($this->checkoutPayload(['items' => $items]), $this->customer->id, 'demo');
         $this->assertSame(3, $order->items()->count());
         $this->assertEquals(9450, $order->subtotal);
         $this->assertEquals(11050, $order->total_amount);
@@ -443,7 +450,7 @@ class OccasionBundlePricingTest extends TestCase
             'artist_id' => $this->artist->id,
             'artist_service' => 'Live Song',
         ]);
-        $first = app(OrderPricing::class)->place($firstPayload, null, 'demo');
+        $first = app(OrderPricing::class)->place($firstPayload, $this->customer->id, 'demo');
         $this->assertSame(ArtistBookingStatus::Pending, $first->artist_booking_status);
         $this->assertSame('Live Song', $first->artist_service);
 
@@ -453,7 +460,7 @@ class OccasionBundlePricingTest extends TestCase
             'artist_service' => 'Live Song',
         ]);
         try {
-            app(OrderPricing::class)->place($secondPayload, null, 'demo');
+            app(OrderPricing::class)->place($secondPayload, $this->customer->id, 'demo');
             $this->fail('A second booking was accepted for the same artist and date.');
         } catch (ValidationException $exception) {
             $this->assertArrayHasKey('artist_id', $exception->errors());

@@ -2,7 +2,7 @@
 import IconLabel from '@/Components/UI/IconLabel.vue';
 import { t } from '@/Lib/i18n';
 import { reactive, ref } from 'vue';
-import { router } from '@inertiajs/vue3';
+import { postProtected } from '@/Lib/recaptcha';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import FormField from '@/Components/UI/FormField.vue';
 import AppSelect from '@/Components/UI/AppSelect.vue';
@@ -35,7 +35,7 @@ function submit(): void {
     }
 
     processing.value = true;
-    router.post('/contact', { ...form }, {
+    postProtected('contact', '/contact', { ...form }, {
         preserveState: true,
         preserveScroll: true,
         onSuccess: () => { sent.value = true; },

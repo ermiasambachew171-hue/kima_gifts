@@ -75,7 +75,7 @@ class ImageOptimizer
             }
             $stored = Storage::disk($disk)->put($path, $contents, $disk === 'public' ? 'public' : 'private');
 
-            if (! $stored) {
+            if (! $stored || ! Storage::disk($disk)->exists($path)) {
                 throw new RuntimeException('The optimized image could not be stored.');
             }
 
