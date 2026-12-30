@@ -777,6 +777,27 @@ class ChapaPaymentTest extends TestCase
             && $request->url() === 'https://api.chapa.global/v2/payments/CH0Vn2VASWCi/verify');
     }
 
+    public function test_v2_verification_reconciles_a_decimal_order_total_with_order_number_metadata(): void
+    {
+        $order = $this->createOrder();
+        $order->update(['total_amount' => 9.75]);
+        $transaction = $this->initializeV2($order, ['amount' => 975]);
+
+        $this->assertSame(20, strlen($transaction->tx_ref));
+        $this->assertSame('v2', $transaction->api_version);
+        $this->assertEquals(9.75, $transaction->amount);
+        Http::assertSent(fn ($request): bool => $request->url() === 'https://api.chapa.global/v2/payments/hosted'
+            && $request['amount'] === 975
+            && $request['merchant_reference'] === $transaction->tx_ref
+            && $request['meta']['order_id'] === $order->order_number
+            && $request['meta']['order_id'] !== (string) $order->id);
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+    }
+
     public function test_v2_verification_rejects_a_tampered_minor_unit_amount(): void
     {
         $order = $this->createOrder();
