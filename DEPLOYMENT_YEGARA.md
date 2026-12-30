@@ -1,0 +1,187 @@
+# Kima Gifts — Yegara Host cPanel deployment
+
+## 1. Hosting requirements
+
+Confirm the Yegara plan provides:
+
+- PHP 8.3 or newer with `gd`, `intl`, `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, and `fileinfo`. `ext-intl` is required by the locked dependencies and localized storefront.
+- MySQL 8.0+ and a database user with permission to create/alter tables.
+- HTTPS, cPanel cron, writable `storage/` and `bootstrap/cache/`, and symbolic-link support for public uploads.
+- Apache `mod_rewrite` and permission to use the supplied `.htaccess` files.
+
+Node.js, Redis, Supervisor, and queue daemons are **not** required on the server. Vite assets and Composer dependencies are built before upload. Sessions use MySQL, cache uses files, and queues run synchronously.
+
+## 2. Prepare a reproducible release locally
+
+Use a staging database and staging `.env`, never the production database.
+
+```bash
+composer install
+cp .env.production.example .env
+# Replace every placeholder and generate a unique APP_KEY.
+php artisan key:generate
+php artisan migrate --force
+php artisan test
+npm ci
+npm run typecheck
+npm test
+npm run test:php-syntax
+npm run build
+php artisan filament:assets
+npm audit --audit-level=high
+```
+
+Commit the generated `composer.lock` and the validated source changes before packaging. The lock file is required for a reproducible release.
+
+**Warning:** the test suite uses `RefreshDatabase`. Never run `php artisan test`, `migrate:fresh`, or `db:wipe` with production credentials.
+
+When PHP, Composer, Node, and a validated local `.env` are available, create the upload archive with:
+
+```bash
+./scripts/build-shared-hosting.sh
+```
+
+The script creates `dist/kima-gifts-shared-hosting.zip`. It includes `vendor/` without development packages, the compiled `public/build/`, and the Filament assets published by `php artisan filament:assets`; it excludes `.env`, Node modules, logs, sessions, uploaded `storage/app/public` and private `storage/app/private` media, public symlinks, and stale caches. It does not run PHPUnit, migrations, Chapa, or browser tests.
+
+## 3. Upload and choose the document root
+
+### Recommended: document root points to `public/`
+
+1. Upload and extract the archive to a path such as `/home/USER/kima_gifts`.
+2. In cPanel, set the domain/addon domain document root to `/home/USER/kima_gifts/public`.
+3. Keep `app/`, `vendor/`, `storage/`, `.env`, and all other project files outside that document root.
+
+This is the preferred layout. Laravel's supplied `public/.htaccess` handles storefront and admin routes.
+
+### Fallback: cPanel forces `public_html` as the document root
+
+Extract the **whole project** directly into `public_html`; do not move only the contents of `public/`. The project-root `.htaccess` denies direct requests for environment/Composer/CLI files and rewrites requests to `public/`.
+
+This fallback is less desirable than isolating the application from the document root. If it causes a 500 error, ask Yegara to enable the required Apache overrides or use the recommended document-root layout instead.
+
+## 4. Configure production environment
+
+Create `.env` in the project root on the server from `.env.production.example`. The archive deliberately does not contain a real `.env`. Replace every placeholder, especially:
+
+| Setting | Required value |
+| --- | --- |
+| `APP_ENV` / `APP_DEBUG` | `production` / `false` |
+| `APP_URL` | Canonical HTTPS origin, without a trailing slash |
+| `APP_TIMEZONE` | `Africa/Addis_Ababa`; keeps delivery-date cutoffs aligned with the storefront around UTC midnight |
+| `APP_KEY` | Unique key generated with `php artisan key:generate` |
+| `DB_*` | Yegara MySQL 8 database and credentials |
+| `TRUSTED_PROXIES` | Actual cPanel/CDN proxy IPs; use `127.0.0.1` only when Apache connects directly from localhost |
+| `SESSION_*` | `SESSION_DRIVER=database` and `SESSION_SECURE_COOKIE=true` behind HTTPS |
+| `CACHE_STORE` / `QUEUE_CONNECTION` | `file` / `sync` |
+| `MAIL_*` | Verified Yegara/mail-provider SMTP credentials and sender |
+| `MAIL_TO_ADDRESS` | Monitored Kima Care inbox for validated Contact-form messages |
+| `ADMIN_*` | Unique admin email and a unique password of at least 16 characters |
+| `CHAPA_*` | Keys and mode from the same Chapa test or live environment |
+| `CHAPA_DEMO_ENABLED` | Always `false` in production; the simulator also refuses production, non-local, live-mode, and credentialed runtimes |
+| `ARENA_PREVIEW` | `false`; never enable the embedded-preview session cookies on the public production site |
+
+Set these exact Chapa URLs, replacing the origin with the canonical `APP_URL`:
+
+```text
+CHAPA_CALLBACK_URL=https://www.your-domain.example/payment/chapa/callback
+CHAPA_RETURN_URL=https://www.your-domain.example/payment/chapa/return
+CHAPA_WEBHOOK_URL=https://www.your-domain.example/webhooks/chapa
+```
+
+In the Chapa dashboard, register `https://www.your-domain.example/webhooks/chapa` and generate a random secret hash. Put that same hash in `CHAPA_WEBHOOK_SECRET`; it is separate from the Chapa API secret key. The endpoint verifies `chapa-signature` and/or `x-chapa-signature`, then independently re-queries Chapa before changing an order.
+
+Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes. Keep `CHAPA_DEMO_ENABLED=false`: setting it to `true` does not override the simulator's production and credential gates. The local simulator requires `APP_ENV=local`, test mode, blank public/secret keys, and an explicit `CHAPA_DEMO_ENABLED=true`; it must never be used as a production payment fallback.
+
+Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
+
+After every `.env` change, clear and rebuild caches from the project root:
+
+```bash
+php artisan optimize:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+php artisan filament:optimize
+```
+
+## 5. Permissions, database, and first admin
+
+From the project root in cPanel Terminal or the SSH facility included with the plan:
+
+```bash
+php artisan storage:link
+php artisan migrate --force
+php artisan db:seed --class=RolePermissionSeeder --force
+php artisan db:seed --class=AdminUserSeeder --force
+```
+
+Run the admin seeder only when creating or deliberately resetting the initial admin. It rejects the local fallback, template placeholders, and passwords shorter than 16 characters in production. Add real catalog content through Filament; run `CatalogSeeder` or `ShowcaseSeeder` only when demo content is explicitly wanted.
+
+Make `storage/` and `bootstrap/cache/` writable by the PHP/web-server user. Prefer the hosting account's recommended group permissions rather than world-writable `777`. If `storage:link` fails, ask Yegara to enable symlinks; public product, artist, and proof media depend on `public/storage` pointing to `storage/app/public`.
+
+For subsequent releases, run `php artisan migrate --force`. Whenever a release adds or changes Filament resources or role permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`; this synchronizes the versioned role permissions without resetting the admin user. Do not run `AdminUserSeeder` or the demo seeders unless a reset is explicitly intended.
+
+Shield permissions are versioned in `RolePermissionSeeder` and policies. After changing Filament resources, run `php artisan shield:generate --all` in a **non-production** environment, review the resulting permissions, update the versioned seeder, and test each role. Do not run destructive Shield commands in production.
+
+## 6. Cron and synchronous queues
+
+Add this cPanel cron entry, replacing the path with the actual project root:
+
+```cron
+* * * * * cd /home/USER/kima_gifts && php artisan schedule:run >> /dev/null 2>&1
+```
+
+No queue worker is needed while `QUEUE_CONNECTION=sync`. If a queue is introduced later, use a hosting-supported scheduler rather than assuming Redis, Supervisor, or a persistent daemon is available.
+
+## 7. Required staging and go-live verification
+
+Complete these checks on staging first:
+
+- [ ] `php artisan about` and `php artisan migrate:status` use the intended PHP and MySQL environment.
+- [ ] Homepage, catalog, product options, packages, artist profiles, moments, login/register, and dashboard load over HTTPS with no mixed-content errors.
+- [ ] All four roles have only their intended Filament/Shield access; financial reports require `view_financial_reports`.
+- [ ] As a super admin and as a catalog/artist manager, open **Artists → edit → Individually priced services** and verify per-artist ETB/USD controls; open **Artist Services**; and open **Surprise Packages → create/edit** to verify Standard/VIP/VVIP, the VIP/VVIP default artist service, and per-package Delivery / equipment ETB/USD fields. Confirm operations managers and finance auditors still cannot open these catalog resources.
+- [ ] Cart and currency survive reload; checkout totals are recalculated from server database prices.
+- [ ] Every active occasion has an assigned, complete gift bundle; customers can pair it with an independent tier and eligible non-preset extras. Required options, quantities, removal, aggregate stock, line prices, and checkout totals match the server quote.
+- [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
+- [ ] Privacy and Terms open from checkout/registration without clearing entered data, and modal copy matches the standalone legal pages.
+- [ ] Reduced-motion mode disables golden drift/pointer transforms and mobile-navigation motion; the bottom navigation remains usable at narrow widths.
+- [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored.
+- [ ] A Chapa **test** payment redirects to Chapa, returns successfully, and is independently verified for reference, amount, currency, and mode.
+- [ ] A fast/pending Chapa return never fulfills the order; authorized tracking retries eventually verify it, while an unauthorized return receives no order session or private redirect.
+- [ ] Repeating checkout or delivering the same webhook does not create another order/payment attempt, decrement stock twice, or duplicate fulfillment history.
+- [ ] Demo routes return 404 in production and whenever Chapa credentials are present; demo success makes no Chapa HTTP request and is always labeled as no-charge simulation. Demo and Chapa checkout keys cannot be switched.
+- [ ] Cancelling an order restores committed stock exactly once; completed/cancelled orders cannot be transitioned again, and cancellation alone never marks a payment refunded.
+- [ ] Browser callback fields alone cannot mark an order paid; invalid webhook signatures are rejected before verification.
+- [ ] Tracking rejects wrong credentials, accepts the matching buyer email or phone, and JSON tracking omits exact addresses and internal costs.
+- [ ] Delivery proofs use expiring signed URLs; unsigned/tampered media requests fail, and public showcase copies require explicit recorded consent.
+- [ ] Feedback is accepted only for an authorized completed order.
+- [ ] Finance auditors cannot invoke operational quick actions; manual confirmation requires reference, note, and explicit confirmation; delivery/artist changes write audits and artist conflicts are rejected.
+- [ ] Contact validation, throttling, recipient delivery, and customer reply-to work through the configured SMTP sender; static preview never claims delivery.
+- [ ] Order confirmation mail arrives through the configured SMTP sender.
+- [ ] `/.env`, Composer metadata, storage files, and the project CLI bootstrap are not publicly downloadable.
+
+Only then configure live Chapa keys/mode and make a small real purchase. Verify the amount and order in both Kima and Chapa, then perform a controlled refund and confirm payment/inventory handling. Keep the admin payment field read-only; process refunds through Chapa and verified refund notifications, not by typing `paid` or `refunded` into Filament.
+
+## 8. Updates and rollback
+
+1. Back up the database and the current project files.
+2. Enable maintenance mode and upload the new release without overwriting the server `.env` or uploaded media in `storage/app/public` and `storage/app/private`.
+3. When upgrading from a release that stored proofs publicly, back up and copy `storage/app/public/proof` to `storage/app/private/proof`, preserve the existing `proof/...` database paths, and fix permissions. Do not move catalog or approved-showcase media. Verify signed proof delivery, then remove the old public copies.
+4. Run `php artisan optimize:clear` and `php artisan migrate --force`. If the release adds or changes resources or permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`. Rebuild the config, route, view, and Filament caches listed in section 4. Uploading files alone does not refresh Filament's cached panel components or PHP OPcache; `optimize:clear` includes `filament:optimize-clear`, and OPcache must be reset through the hosting control panel when available.
+5. Run the staging smoke checks—including the admin pricing controls above—disable maintenance mode, and monitor `storage/logs/laravel.log`.
+6. Keep the previous release and database backup for rollback. Use backward-compatible migrations; do not use `migrate:fresh` as a deployment or rollback strategy.
+
+## 9. Common issues
+
+- **500 after upload:** check PHP version/extensions, file permissions, `storage/logs/laravel.log`, and Apache overrides.
+- **419/CSRF or secure-cookie problems:** align `APP_URL`, HTTPS, trusted proxy IPs, and the canonical domain.
+- **Chapa 401/422:** check that keys and `CHAPA_MODE` belong to the same environment and that webhook secrets match exactly.
+- **Webhook 401:** verify the raw-body/`chapa-signature` configuration; never disable signature verification to make a test pass.
+- **Payment verified but inventory review required:** restock or correct the product, then advance the paid order through the protected workflow; do not create another payment attempt.
+- **Admin CSS/JS return 404:** run `php artisan filament:assets` after Composer install/update and include the generated `public/css/filament`, `public/js/filament`, and `public/fonts/filament` files in the release.
+- **New admin resources or form sections are missing after upload:** first confirm that production is running the intended release, not an older default-branch deployment. Then run `php artisan optimize:clear`, rebuild the caches in section 4, and reset PHP OPcache through the hosting control panel when available. If the release adds permissions, run `php artisan db:seed --class=RolePermissionSeeder --force`. Do not weaken role policies to work around a stale release.
+- **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
+- **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
+- **Mail fails:** check SMTP credentials, `MAIL_FROM_ADDRESS`, `MAIL_TO_ADDRESS`, and synchronous-queue error logs before retrying customer actions or Contact submissions.
+- **Demo checkout is unavailable:** confirm local/non-production environment, explicit demo flag, test mode, and blank Chapa keys. Do not bypass the gate on a deployed site.
