@@ -119,7 +119,7 @@ Run the admin seeder only when creating or deliberately resetting the initial ad
 
 Make `storage/` and `bootstrap/cache/` writable by the PHP/web-server user. Prefer the hosting account's recommended group permissions rather than world-writable `777`. If `storage:link` fails, ask Yegara to enable symlinks; public product, artist, and proof media depend on `public/storage` pointing to `storage/app/public`.
 
-For subsequent releases, run only `php artisan migrate --force`, not the admin/demo seeders unless a reset is intended.
+For subsequent releases, run `php artisan migrate --force`. Whenever a release adds or changes Filament resources or role permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`; this synchronizes the versioned role permissions without resetting the admin user. Do not run `AdminUserSeeder` or the demo seeders unless a reset is explicitly intended.
 
 Shield permissions are versioned in `RolePermissionSeeder` and policies. After changing Filament resources, run `php artisan shield:generate --all` in a **non-production** environment, review the resulting permissions, update the versioned seeder, and test each role. Do not run destructive Shield commands in production.
 
@@ -140,6 +140,7 @@ Complete these checks on staging first:
 - [ ] `php artisan about` and `php artisan migrate:status` use the intended PHP and MySQL environment.
 - [ ] Homepage, catalog, product options, packages, artist profiles, moments, login/register, and dashboard load over HTTPS with no mixed-content errors.
 - [ ] All four roles have only their intended Filament/Shield access; financial reports require `view_financial_reports`.
+- [ ] As a super admin and as a catalog/artist manager, open **Artists → edit → Individually priced services** and verify per-artist ETB/USD controls; open **Artist Services**; and open **Surprise Packages → create/edit** to verify Standard/VIP/VVIP, the VIP/VVIP default artist service, and per-package Delivery / equipment ETB/USD fields. Confirm operations managers and finance auditors still cannot open these catalog resources.
 - [ ] Cart and currency survive reload; checkout totals are recalculated from server database prices.
 - [ ] Every active occasion has an assigned, complete gift bundle; customers can pair it with an independent tier and eligible non-preset extras. Required options, quantities, removal, aggregate stock, line prices, and checkout totals match the server quote.
 - [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
@@ -167,8 +168,8 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 1. Back up the database and the current project files.
 2. Enable maintenance mode and upload the new release without overwriting the server `.env` or uploaded media in `storage/app/public` and `storage/app/private`.
 3. When upgrading from a release that stored proofs publicly, back up and copy `storage/app/public/proof` to `storage/app/private/proof`, preserve the existing `proof/...` database paths, and fix permissions. Do not move catalog or approved-showcase media. Verify signed proof delivery, then remove the old public copies.
-4. Run `php artisan migrate --force` and rebuild the optimization caches listed above.
-5. Run the staging smoke checks, disable maintenance mode, and monitor `storage/logs/laravel.log`.
+4. Run `php artisan optimize:clear` and `php artisan migrate --force`. If the release adds or changes resources or permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`. Rebuild the config, route, view, and Filament caches listed in section 4. Uploading files alone does not refresh Filament's cached panel components or PHP OPcache; `optimize:clear` includes `filament:optimize-clear`, and OPcache must be reset through the hosting control panel when available.
+5. Run the staging smoke checks—including the admin pricing controls above—disable maintenance mode, and monitor `storage/logs/laravel.log`.
 6. Keep the previous release and database backup for rollback. Use backward-compatible migrations; do not use `migrate:fresh` as a deployment or rollback strategy.
 
 ## 9. Common issues
@@ -179,6 +180,7 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Webhook 401:** verify the raw-body/`chapa-signature` configuration; never disable signature verification to make a test pass.
 - **Payment verified but inventory review required:** restock or correct the product, then advance the paid order through the protected workflow; do not create another payment attempt.
 - **Admin CSS/JS return 404:** run `php artisan filament:assets` after Composer install/update and include the generated `public/css/filament`, `public/js/filament`, and `public/fonts/filament` files in the release.
+- **New admin resources or form sections are missing after upload:** first confirm that production is running the intended release, not an older default-branch deployment. Then run `php artisan optimize:clear`, rebuild the caches in section 4, and reset PHP OPcache through the hosting control panel when available. If the release adds permissions, run `php artisan db:seed --class=RolePermissionSeeder --force`. Do not weaken role policies to work around a stale release.
 - **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
 - **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
 - **Mail fails:** check SMTP credentials, `MAIL_FROM_ADDRESS`, `MAIL_TO_ADDRESS`, and synchronous-queue error logs before retrying customer actions or Contact submissions.
