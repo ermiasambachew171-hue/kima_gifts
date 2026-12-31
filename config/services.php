@@ -51,6 +51,8 @@ return [
         // and blank Chapa public/secret keys at runtime.
         'demo_enabled' => env('CHAPA_DEMO_ENABLED', false),
         'timeout' => (int) env('CHAPA_TIMEOUT', 15),
+        // A stale processing marker may be retried after this many seconds.
+        'webhook_processing_timeout' => (int) env('CHAPA_WEBHOOK_PROCESSING_TIMEOUT', 300),
     ],
 
     'recaptcha' => [
