@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import StoreLayout from '@/Components/Layout/StoreLayout.vue';
 import AppLink from '@/Components/UI/AppLink.vue';
 import IconLabel from '@/Components/UI/IconLabel.vue';
@@ -7,33 +7,58 @@ import RatingStars from '@/Components/UI/RatingStars.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
 import { allCategories, allOccasionCollections, moments } from '@/Lib/data';
 import { t } from '@/Lib/i18n';
+import { siteConfiguration } from '@/Lib/siteConfiguration';
 
 usePageTitle('');
+const configuration = computed(() => siteConfiguration());
 const occasions = computed(() => [...allOccasionCollections()].sort((a, b) =>
     Number(b.featured) - Number(a.featured) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)));
 const heroOccasions = computed(() => {
     const featured = occasions.value.filter((occasion) => occasion.featured);
     return (featured.length ? featured : occasions.value).slice(0, 6);
 });
+const configuredHeroSlides = computed(() => configuration.value.heroSlides);
+const hasConfiguredHero = computed(() => configuredHeroSlides.value.length > 0);
 const activeHero = ref(0);
+const activeConfiguredHero = computed(() => configuredHeroSlides.value[activeHero.value] ?? configuredHeroSlides.value[0] ?? null);
 const heroOccasion = computed(() => heroOccasions.value[activeHero.value] ?? heroOccasions.value[0] ?? occasions.value[0] ?? null);
-const heroVideo = computed(() => heroOccasion.value?.video || '/media/kima-hero.mp4');
-const heroPoster = computed(() => heroOccasion.value?.image || '/images/hero-surprise.jpg');
+const heroVideo = computed(() => activeConfiguredHero.value ? null : heroOccasion.value?.video || '/media/kima-hero.mp4');
+const heroPoster = computed(() => activeConfiguredHero.value?.image || heroOccasion.value?.image || '/images/hero-surprise.jpg');
+const heroControlItems = computed(() => hasConfiguredHero.value
+    ? configuredHeroSlides.value.map((slide, index) => ({ id: `slide-${index}`, label: slide.title }))
+    : heroOccasions.value.map((occasion) => ({ id: occasion.id, label: occasion.name })));
+const showPrimaryCta = computed(() => !activeConfiguredHero.value
+    || !!(activeConfiguredHero.value.buttonText && activeConfiguredHero.value.buttonLink));
+const showSecondaryCta = computed(() => !activeConfiguredHero.value
+    || !!(activeConfiguredHero.value.secondaryButtonText && activeConfiguredHero.value.secondaryButtonLink));
+const primaryCtaText = computed(() => activeConfiguredHero.value?.buttonText || t('Shop Thoughtful Gifts'));
+const primaryCtaLink = computed(() => activeConfiguredHero.value?.buttonLink || '/gifts');
+const secondaryCtaText = computed(() => activeConfiguredHero.value?.secondaryButtonText || t('Plan an Occasion Surprise'));
+const secondaryCtaLink = computed(() => activeConfiguredHero.value?.secondaryButtonLink || '/#occasions');
 const gallery = computed(() => moments().slice(0, 3));
 const categoryList = computed(() => allCategories());
 
+watch(() => [configuredHeroSlides.value.length, heroOccasions.value.length], () => {
+    const count = hasConfiguredHero.value ? configuredHeroSlides.value.length : heroOccasions.value.length;
+    if (activeHero.value >= count) activeHero.value = 0;
+});
 function selectHero(index: number): void {
     activeHero.value = index;
+}
+function stepHero(direction: number): void {
+    const count = heroControlItems.value.length;
+    if (count > 1) activeHero.value = (activeHero.value + direction + count) % count;
 }
 </script>
 
 <template><StoreLayout>
-    <section class="home-hero" :aria-label="t('Kima Gifts service and featured occasions')">
-        <img :src="heroPoster" alt="" class="home-hero__fallback" />
+    <section class="home-hero" :aria-label="`${configuration.appTitle} — ${t('Featured occasions')}`">
+        <img :key="heroPoster" :src="heroPoster" alt="" class="home-hero__fallback" />
         <video
-            :key="heroOccasion?.id ?? 'kima-default'"
+            v-if="heroVideo"
+            :key="activeConfiguredHero?.title ?? heroOccasion?.id ?? 'kima-default'"
             class="home-hero__video"
-            :src="heroVideo"
+            :src="heroVideo || undefined"
             :poster="heroPoster"
             autoplay
             muted
@@ -43,23 +68,28 @@ function selectHero(index: number): void {
             aria-hidden="true"
         />
         <div class="home-hero__shade" />
-        <div class="site-container home-hero__content">
+        <div class="site-container home-hero__content" :aria-live="hasConfiguredHero ? 'polite' : undefined">
             <div class="max-w-2xl">
-                <p class="eyebrow text-gold" data-hero>{{ t('Thoughtful gifts. Unforgettable moments.') }}</p>
-                <h1 class="mt-3 font-display text-4xl leading-[1.08] tracking-[-0.03em] text-white sm:text-5xl lg:text-6xl" data-hero>{{ t('Send Love.') }}<br /><span class="italic text-gold">{{ t('Create Memories.') }}</span></h1>
-                <p class="mt-3 max-w-xl text-sm leading-6 text-ivory/75 sm:text-base" data-hero>{{ t('Occasion gift bundles and personal surprises delivered across Ethiopia—with secure payment and photo or video proof.') }}</p>
+                <p class="eyebrow text-gold" data-hero>{{ activeConfiguredHero ? configuration.appSlogan : t('Thoughtful gifts. Unforgettable moments.') }}</p>
+                <h1 class="mt-3 font-display text-4xl leading-[1.08] tracking-[-0.03em] text-white sm:text-5xl lg:text-6xl" data-hero>
+                    <template v-if="activeConfiguredHero">{{ activeConfiguredHero.title }}</template>
+                    <template v-else>{{ t('Send Love.') }}<br /><span class="italic text-gold">{{ t('Create Memories.') }}</span></template>
+                </h1>
+                <p v-if="!activeConfiguredHero || activeConfiguredHero.description" class="mt-3 max-w-xl text-sm leading-6 text-ivory/75 sm:text-base" data-hero>{{ activeConfiguredHero ? activeConfiguredHero.description : t('Occasion gift bundles and personal surprises delivered across Ethiopia—with secure payment and photo or video proof.') }}</p>
                 <div class="mt-5 flex flex-wrap gap-2" data-hero>
-                    <AppLink href="/gifts" class="btn-gold min-h-10 px-5 py-2 text-xs">{{ t('Shop Thoughtful Gifts') }} <IconLabel icon="arrow-right" /></AppLink>
-                    <AppLink href="/#occasions" class="btn-light-outline min-h-10 px-5 py-2 text-xs">{{ t('Plan an Occasion Surprise') }}</AppLink>
+                    <AppLink v-if="showPrimaryCta" :href="primaryCtaLink" class="btn-gold min-h-10 px-5 py-2 text-xs">{{ primaryCtaText }} <IconLabel icon="arrow-right" /></AppLink>
+                    <AppLink v-if="showSecondaryCta" :href="secondaryCtaLink" class="btn-light-outline min-h-10 px-5 py-2 text-xs">{{ secondaryCtaText }}</AppLink>
                 </div>
                 <div class="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[10px] font-semibold text-ivory/65">
                     <span class="inline-flex items-center gap-1"><IconLabel icon="check" />{{ t('Delivery across Ethiopia') }}</span><span class="inline-flex items-center gap-1"><IconLabel icon="check" />{{ t('Secure Chapa payments') }}</span><span class="inline-flex items-center gap-1"><IconLabel icon="check" />{{ t('Photo & video proof') }}</span>
                 </div>
             </div>
-            <div v-if="heroOccasions.length" class="home-hero__occasions" aria-label="Featured occasions">
-                <p>{{ t('Featured right now') }}<span v-if="heroOccasion"> · {{ heroOccasion.name }}</span></p>
-                <div class="mt-2 flex flex-wrap gap-1.5">
-                    <button v-for="(item, index) in heroOccasions" :key="item.id" type="button" class="home-hero__occasion-tab" :class="{ 'home-hero__occasion-tab--active': heroOccasion?.id === item.id }" :aria-pressed="heroOccasion?.id === item.id" @click="selectHero(index)">{{ item.name }}</button>
+            <div v-if="heroControlItems.length" class="home-hero__occasions" :aria-label="hasConfiguredHero ? t('Homepage slides') : t('Featured occasions')">
+                <p>{{ hasConfiguredHero ? t('Homepage slides') : t('Featured right now') }}<span v-if="!hasConfiguredHero && heroOccasion"> · {{ heroOccasion.name }}</span></p>
+                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                    <button v-if="heroControlItems.length > 1" type="button" class="home-hero__slider-arrow" :aria-label="t('Previous slide')" @click="stepHero(-1)"><IconLabel icon="arrow-left" /></button>
+                    <button v-for="(item, index) in heroControlItems" :key="item.id" type="button" class="home-hero__occasion-tab" :class="{ 'home-hero__occasion-tab--active': activeHero === index }" :aria-label="hasConfiguredHero ? t('Show slide {number}: {title}', { number: index + 1, title: item.label }) : item.label" :aria-pressed="activeHero === index" @click="selectHero(index)">{{ hasConfiguredHero ? index + 1 : item.label }}</button>
+                    <button v-if="heroControlItems.length > 1" type="button" class="home-hero__slider-arrow" :aria-label="t('Next slide')" @click="stepHero(1)"><IconLabel icon="arrow-right" /></button>
                 </div>
             </div>
         </div>
@@ -157,6 +187,9 @@ function selectHero(index: number): void {
 }
 .home-hero__occasion-tab--active {
     @apply border-gold bg-gold text-emerald-deep hover:text-emerald-deep;
+}
+.home-hero__slider-arrow {
+    @apply inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/20 text-ivory/70 transition hover:border-gold hover:text-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold;
 }
 .home-discovery {
     @apply border-b border-charcoal/10 bg-ivory;

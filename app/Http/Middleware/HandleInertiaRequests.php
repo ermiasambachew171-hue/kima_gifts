@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\SiteConfiguration;
 use App\Support\StorefrontData;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -19,13 +20,15 @@ class HandleInertiaRequests extends Middleware
     {
         $recaptchaSiteKey = trim((string) config('services.recaptcha.site_key'));
         $recaptchaEnabled = $recaptchaSiteKey !== '' && trim((string) config('services.recaptcha.secret_key')) !== '';
+        $siteConfiguration = SiteConfiguration::shared();
 
         return [
             ...parent::share($request),
             'recaptcha' => [
                 'siteKey' => $recaptchaEnabled ? $recaptchaSiteKey : null,
             ],
-            'appName' => config('app.name'),
+            'appName' => $siteConfiguration['appTitle'],
+            'siteConfiguration' => $siteConfiguration,
             // Kept separate from page props so curated pages can display a subset
             // while search, persisted bags, and fees still resolve every active record.
             'storefrontCatalog' => fn (): array => StorefrontData::activeCatalog(),

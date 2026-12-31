@@ -34,7 +34,7 @@ class RolePermissionSeeder extends Seeder
             'view_artist_performance_table', 'view_order_profitability_table',
         ];
 
-        foreach (array_merge(['advance_order_stage', 'upload_delivery_proof', 'manage_artist_bookings'], $financialPermissions) as $name) {
+        foreach (array_merge(['advance_order_stage', 'upload_delivery_proof', 'manage_artist_bookings', 'manage_site_configuration'], $financialPermissions) as $name) {
             $permissions[$name] = Permission::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
         }
 

@@ -79,6 +79,20 @@ describe('production dashboard account security', () => {
         expect(postMock.mock.calls[0]![1]).toEqual({});
     });
 
+    it('submits logout from the profile and settings tab', async () => {
+        await mountDashboard();
+        const button = host.querySelector<HTMLButtonElement>('#profile-logout-button')!;
+        expect(button).not.toBeNull();
+        expect(button.getAttribute('aria-describedby')).toBe('profile-logout-description');
+
+        button.click();
+        await nextTick();
+
+        expect(postMock).toHaveBeenCalledOnce();
+        expect(postMock.mock.calls[0]![0]).toBe('/logout');
+        expect(postMock.mock.calls[0]![1]).toEqual({});
+    });
+
     it('submits a confirmed password change and clears the form on success', async () => {
         putMock.mockImplementation((_url, _payload, options) => {
             options.onSuccess({});

@@ -1,3 +1,43 @@
+export interface SiteContact {
+    address: string;
+    email: string;
+    phone: string;
+    workingHours: string;
+}
+
+export interface SiteSocialLink {
+    platform: string;
+    label: string;
+    url: string;
+    isActive?: boolean;
+}
+
+export interface SiteHeroSlide {
+    image: string;
+    title: string;
+    description?: string;
+    buttonText?: string;
+    buttonLink?: string | null;
+    secondaryButtonText?: string;
+    secondaryButtonLink?: string | null;
+    isActive?: boolean;
+}
+
+export interface SiteConfiguration {
+    appTitle: string;
+    appSlogan: string;
+    appSubtitle: string;
+    appIcon: string | null;
+    adminTitle: string;
+    contact: SiteContact;
+    socialLinks: SiteSocialLink[];
+    heroSlides: SiteHeroSlide[];
+}
+
+export type SiteConfigurationInput = Partial<Omit<SiteConfiguration, 'contact'>> & {
+    contact?: Partial<SiteContact>;
+};
+
 export type Currency = 'ETB' | 'USD';
 export type SurpriseTier = 'standard' | 'vip' | 'vvip';
 
