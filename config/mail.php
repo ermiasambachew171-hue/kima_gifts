@@ -1,5 +1,7 @@
 <?php
 
+$mailEncryption = strtolower((string) env('MAIL_ENCRYPTION', ''));
+
 return [
 
     /*
@@ -39,13 +41,21 @@ return [
 
         'smtp' => [
             'transport' => 'smtp',
-            'scheme' => env('MAIL_SCHEME'),
+            // Laravel 13 uses smtps for implicit TLS and smtp + STARTTLS for
+            // TLS. Keep the older MAIL_ENCRYPTION values working as a fallback.
+            'scheme' => env('MAIL_SCHEME') ?: match ($mailEncryption) {
+                'ssl' => 'smtps',
+                'tls' => 'smtp',
+                default => null,
+            },
             'url' => env('MAIL_URL'),
             'host' => env('MAIL_HOST', '127.0.0.1'),
             'port' => env('MAIL_PORT', 2525),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            'timeout' => env('MAIL_TIMEOUT'),
+            'auto_tls' => env('MAIL_AUTO_TLS', true),
+            'require_tls' => env('MAIL_REQUIRE_TLS', $mailEncryption === 'tls'),
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
@@ -115,8 +125,10 @@ return [
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
     ],
 
-    // Destination for validated storefront contact-form messages.
-    'to' => [
+    // Destination for validated storefront contact-form messages. Do not name
+    // this "to": Laravel treats mail.to as a global recipient override for
+    // every message, including customer receipts and password resets.
+    'contact' => [
         'address' => env('MAIL_TO_ADDRESS', env('MAIL_FROM_ADDRESS', 'hello@example.com')),
     ],
 

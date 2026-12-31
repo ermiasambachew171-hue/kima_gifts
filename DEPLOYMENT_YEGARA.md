@@ -101,7 +101,27 @@ The application’s payload contract is explicit: v1 sends a decimal-string `amo
 
 Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes. Keep `CHAPA_DEMO_ENABLED=false`: setting it to `true` does not override the simulator's production and credential gates. The local simulator requires `APP_ENV=local`, test mode, blank public/secret keys, and an explicit `CHAPA_DEMO_ENABLED=true`; it must never be used as a production payment fallback.
 
-Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
+Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. It is used **only** for validated Contact-form messages; it must never become a global recipient for customer receipts, welcome messages, or password resets. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
+
+For SMTP, use plain environment values without `http://`, `mailto:`, or markdown/link formatting. A port-465 implicit-TLS configuration looks like this (replace the placeholders locally and never commit the real password):
+
+```text
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.example.com
+MAIL_PORT=465
+MAIL_USERNAME="hello@example.com"
+MAIL_PASSWORD="replace-with-the-provider-secret"
+MAIL_SCHEME=smtps
+MAIL_ENCRYPTION=ssl
+MAIL_TIMEOUT=30
+MAIL_FROM_ADDRESS="hello@example.com"
+MAIL_FROM_NAME="${APP_NAME}"
+MAIL_TO_ADDRESS="care@example.com"
+```
+
+`MAIL_SCHEME` takes precedence over the legacy `MAIL_ENCRYPTION` fallback. If both are blank, port `465` automatically uses `smtps`. For STARTTLS on port `587`, use `MAIL_SCHEME=smtp`, `MAIL_ENCRYPTION=tls`, and `MAIL_REQUIRE_TLS=true`; leave `MAIL_AUTO_TLS=true` unless the provider documents otherwise. The sender address must be authorized by the mail provider and will normally match the SMTP username. Do not disable certificate verification to work around a connection error.
+
+After changing any `MAIL_*` value, rebuild the configuration cache with the commands below; an old cached `MAIL_MAILER=log` or old SMTP host will otherwise remain active. Customer mail is synchronous: registration and checkout can continue after a transport failure, but the warning/log must be investigated rather than treated as delivered mail. Check `storage/logs/laravel.log` for the exact SMTP error and the `Customer email could not be sent` context (`welcome`, `order_received`, `payment_confirmed`, or `order_status_updated`). Order-accepted email is enabled by default in the admin transition action and can be opted out per transition. Never post or commit the SMTP password while troubleshooting.
 
 After every `.env` change, clear and rebuild caches from the project root:
 
@@ -215,5 +235,5 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
 - **A showcase quote appears but its media returns 403:** confirm `public/storage` is the symlink described above, then check Apache symlink/hotlink rules and the web-server error log. The database record and a readable file alone do not prove the URL maps to that file. Do not expose the private original or use world-writable permissions.
 - **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
-- **Mail fails:** check SMTP credentials, `MAIL_FROM_ADDRESS`, `MAIL_TO_ADDRESS`, and synchronous-queue error logs before retrying customer actions or Contact submissions.
+- **Mail fails or customers do not receive it:** confirm `MAIL_MAILER=smtp`, plain host/username values, the correct port/TLS scheme, an authorized sender, and a freshly rebuilt config cache. `MAIL_TO_ADDRESS` is only the Contact-form inbox; customer messages must go to their own buyer/account address. Inspect the exact transport exception in `storage/logs/laravel.log` before retrying customer actions or Contact submissions, and rotate any credential that was shared outside the server.
 - **Demo checkout is unavailable:** confirm local/non-production environment, explicit demo flag, test mode, and blank Chapa keys. Do not bypass the gate on a deployed site.

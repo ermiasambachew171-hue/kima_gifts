@@ -15,7 +15,7 @@ class ContactTest extends TestCase
     {
         parent::setUp();
         Mail::fake();
-        config()->set('mail.to.address', 'support@example.com');
+        config()->set('mail.contact.address', 'support@example.com');
     }
 
     public function test_contact_form_validates_and_sends_a_real_message_with_customer_reply_to(): void

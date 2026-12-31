@@ -40,7 +40,7 @@ class ContactController extends Controller
             'message' => trim($data['message']),
         ];
 
-        Mail::to((string) config('mail.to.address'))->send(new ContactMessage($message));
+        Mail::to((string) config('mail.contact.address'))->send(new ContactMessage($message));
 
         return back()->with('success', 'Thank you. Your message has been sent to Kima Care.');
     }

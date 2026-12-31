@@ -10,12 +10,14 @@ use App\Filament\Resources\OrderResource\Pages\EditOrder;
 use App\Filament\Resources\OrderResource\Pages\ListOrders;
 use App\Filament\Resources\OrderResource\Pages\ViewOrder;
 use App\Mail\OrderPaymentConfirmed;
+use App\Mail\OrderStatusUpdated;
 use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\TestimonialShowcase;
 use App\Models\User;
+use App\Services\ManualPaymentConfirmation;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Testing\File;
@@ -25,8 +27,10 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class AdminLivewireTest extends TestCase
@@ -153,11 +157,11 @@ class AdminLivewireTest extends TestCase
         $this->assertFalse($auditor->can('manage_artist_bookings'));
 
         try {
-            app(\App\Services\ManualPaymentConfirmation::class)->confirm(
+            app(ManualPaymentConfirmation::class)->confirm(
                 $order, $auditor, 'OFFLINE-REF', 'Finance verification', true,
             );
             $this->fail('A finance auditor confirmed a manual payment.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $exception) {
+        } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
         $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
@@ -216,8 +220,8 @@ class AdminLivewireTest extends TestCase
         });
         $this->assertNotNull($paid->fresh()->payment_receipt_sent_at);
 
-        $this->expectException(\Illuminate\Validation\ValidationException::class);
-        app(\App\Services\ManualPaymentConfirmation::class)->confirm($paid, $manager, 'TELLER-123', 'Replay', true);
+        $this->expectException(ValidationException::class);
+        app(ManualPaymentConfirmation::class)->confirm($paid, $manager, 'TELLER-123', 'Replay', true);
     }
 
     public function test_delivery_assignment_is_rbac_checked_and_audited(): void
@@ -443,6 +447,27 @@ class AdminLivewireTest extends TestCase
             'internal_note' => 'Reviewed by operations.',
             'changed_by' => $manager->id,
         ]);
+    }
+
+    public function test_order_acceptance_email_is_enabled_by_default(): void
+    {
+        Mail::fake();
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->callAction('advanceStage', data: [
+                'public_note' => 'We have accepted your surprise order.',
+                'internal_note' => 'Reviewed by operations.',
+            ])->assertHasNoActionErrors();
+
+        $this->assertSame(OrderStatus::OrderAccepted, $order->fresh()->status);
+        Mail::assertSent(OrderStatusUpdated::class, function (OrderStatusUpdated $mail) use ($order): bool {
+            return $mail->hasTo('buyer@example.com')
+                && $mail->envelope()->subject === "Kima order {$order->order_number}: Order Accepted";
+        });
     }
 
     public function test_status_mail_failure_does_not_block_a_guided_admin_transition(): void
