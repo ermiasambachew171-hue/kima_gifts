@@ -37,7 +37,10 @@ return new class extends Migration
             $table->string('ip_address', 45)->nullable();
             $table->text('user_agent')->nullable();
             $table->timestamp('processing_started_at')->nullable();
-            $table->timestamp('first_received_at');
+            // The service always supplies this value. DATETIME avoids MySQL's
+            // implicit zero-date default for a non-nullable TIMESTAMP when
+            // strict mode / NO_ZERO_DATE is enabled.
+            $table->dateTime('first_received_at');
             $table->timestamp('last_received_at')->nullable();
             $table->timestamp('last_reverified_at')->nullable();
             $table->timestamp('processed_at')->nullable();
