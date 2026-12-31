@@ -5,19 +5,24 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
+use App\Filament\Resources\ChapaWebhookCallResource;
 use App\Mail\OrderPaymentConfirmed;
 use App\Mail\OrderStatusUpdated;
 use App\Models\Category;
+use App\Models\ChapaWebhookCall;
 use App\Models\Order;
 use App\Models\PaymentTransaction;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\ChapaService;
 use App\Services\CustomerMailer;
+use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -256,7 +261,7 @@ class ChapaPaymentTest extends TestCase
         $this->assertTrue(app(CustomerMailer::class)->paymentConfirmed($order));
 
         Mail::assertSent(OrderPaymentConfirmed::class, 1);
-        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail) use ($order, $artist, $tier): bool {
+        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail) use ($order, $tier): bool {
             $html = $mail->render();
             foreach ([
                 'buyer@example.com', '+251911000000', 'Ethiopia', 'Addis Ababa',
@@ -373,6 +378,13 @@ class ChapaPaymentTest extends TestCase
         $response->assertUnauthorized();
         Http::assertNothingSent();
         $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $call = ChapaWebhookCall::query()->sole();
+        $this->assertFalse($call->signature_valid);
+        $this->assertSame('rejected', $call->processing_status);
+        $this->assertSame(401, $call->http_status);
+        $this->assertNull($call->request_payload);
+        $this->assertNull($call->event);
+        $this->assertNull($call->verification_payload);
     }
 
     public function test_valid_raw_payload_signature_is_accepted_and_then_verified(): void
@@ -910,6 +922,83 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame('paid', $transaction->fresh()->status);
     }
 
+    public function test_v2_verification_accepts_the_reported_service_fee_without_changing_the_order_total(): void
+    {
+        $order = $this->createOrder();
+        $order->update(['total_amount' => 9.75]);
+        $transaction = $this->initializeV2($order, ['amount' => 999, 'service_fee' => 24]);
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+        $this->assertEquals(9.75, $paid->total_amount);
+        $this->assertEquals(9.75, $transaction->fresh()->amount);
+    }
+
+    public function test_v2_verification_accepts_an_exact_gross_amount_even_when_a_fee_is_reported(): void
+    {
+        $order = $this->createOrder();
+        $order->update(['total_amount' => 9.75]);
+        $transaction = $this->initializeV2($order, ['amount' => 975, 'service_fee' => 24]);
+
+        $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+
+        $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
+        $this->assertEquals(9.75, $paid->total_amount);
+    }
+
+    #[DataProvider('invalidV2ServiceFees')]
+    public function test_v2_verification_rejects_invalid_or_inconsistent_service_fees(
+        array $overrides,
+        string $checkoutReference,
+    ): void {
+        $order = $this->createOrder();
+        $order->update(['total_amount' => 9.75]);
+        $transaction = $this->initializeV2($order, $overrides, 200, $checkoutReference);
+
+        try {
+            app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+            $this->fail('An invalid service-fee response was accepted.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(422, $exception->httpStatus);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    /** @return array<string, array{array<string, mixed>, string}> */
+    public static function invalidV2ServiceFees(): array
+    {
+        return [
+            'missing fee' => [['amount' => 999], 'CHFEE-MISSING'],
+            'wrong fee' => [['amount' => 999, 'service_fee' => 25], 'CHFEE-WRONG'],
+            'negative fee' => [['amount' => 951, 'service_fee' => -24], 'CHFEE-NEGATIVE'],
+            'malformed fee' => [['amount' => 999, 'service_fee' => 'not-a-number'], 'CHFEE-MALFORMED'],
+            'overpayment' => [['amount' => 1000, 'service_fee' => 24], 'CHFEE-OVERPAID'],
+        ];
+    }
+
+    public function test_v2_verification_does_not_mix_gross_and_net_matches_when_the_order_changed(): void
+    {
+        $order = $this->createOrder();
+        $order->update(['total_amount' => 9.75]);
+        $transaction = $this->initializeV2($order, ['amount' => 999, 'service_fee' => 24]);
+        $order->update(['total_amount' => 9.99]);
+
+        try {
+            app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+            $this->fail('Gross and net matches from different expected amounts were combined.');
+        } catch (PaymentException $exception) {
+            $this->assertSame(422, $exception->httpStatus);
+        }
+
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
     public function test_v2_verification_rejects_a_tampered_minor_unit_amount(): void
     {
         $order = $this->createOrder();
@@ -930,14 +1019,15 @@ class ChapaPaymentTest extends TestCase
     public function test_v2_success_webhook_is_independently_verified_before_fulfillment(): void
     {
         $order = $this->createOrder();
-        $transaction = $this->initializeV2($order);
+        $transaction = $this->initializeV2($order, ['amount' => 250300, 'service_fee' => 300]);
         $json = json_encode([
             'webhook_type' => 'payment',
             'event' => 'payment.success',
             'status' => 'success',
             'mode' => 'test',
             'currency' => 'ETB',
-            'amount' => '250000',
+            'amount' => '250300',
+            'service_fee' => '300',
             'merchant_reference' => $transaction->tx_ref,
             'chapa_reference' => $transaction->chapa_reference,
         ], JSON_THROW_ON_ERROR);
@@ -948,8 +1038,25 @@ class ChapaPaymentTest extends TestCase
             'HTTP_X_CHAPA_SIGNATURE' => $signature,
         ], $json);
 
-        $response->assertOk()->assertJson(['received' => true, 'status' => 'paid']);
+        $response->assertOk()->assertJson([
+            'received' => true,
+            'status' => 'paid',
+            'processing_status' => 'processed',
+            'verification' => [
+                'amount' => '2503.00',
+                'amount_minor_units' => 250300,
+                'service_fee' => '3.00',
+                'service_fee_minor_units' => 300,
+                'net_amount' => '2500.00',
+            ],
+        ]);
         $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $call = ChapaWebhookCall::query()->sole();
+        $this->assertSame('payment.success', $call->event);
+        $this->assertSame(250300, $call->verification_payload['amount_minor_units']);
+        $this->assertSame(300, $call->verification_payload['service_fee_minor_units']);
+        $this->assertSame('2500.00', $call->verification_payload['net_amount']);
+        $this->assertSame('300', $call->request_payload['service_fee']);
         Http::assertSent(fn ($request): bool => $request->method() === 'GET'
             && str_ends_with($request->url(), '/v2/payments/CH0Vn2VASWCi/verify'));
     }
@@ -1059,6 +1166,290 @@ class ChapaPaymentTest extends TestCase
             && str_ends_with($request->url(), '/v1/transaction/initialize'));
     }
 
+    public function test_webhook_audit_stores_sanitized_call_and_returns_verification(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $response = $this->signedWebhook([
+            'event' => 'charge.success',
+            'tx_ref' => $transaction->tx_ref,
+            'customer' => ['email' => 'buyer@example.com'],
+            'auth_value' => '123456',
+            'nested' => ['client_secret' => 'do-not-store'],
+        ]);
+
+        $response->assertOk()->assertJson([
+            'received' => true,
+            'status' => 'paid',
+            'processing_status' => 'processed',
+            'verification' => [
+                'status' => 'success',
+                'amount' => '2500.00',
+                'currency' => 'ETB',
+                'merchant_reference' => $transaction->tx_ref,
+                'chapa_reference' => 'CHAPA-REF-1',
+                'mode' => 'test',
+            ],
+        ]);
+        $call = ChapaWebhookCall::query()->sole();
+        $this->assertTrue($call->signature_valid);
+        $this->assertSame('payload_hmac_sha256', $call->signature_method);
+        $this->assertSame('processed', $call->processing_status);
+        $this->assertSame(200, $call->http_status);
+        $this->assertSame(1, $call->delivery_count);
+        $this->assertSame($order->id, $call->order_id);
+        $this->assertSame($transaction->id, $call->payment_transaction_id);
+        $this->assertSame('paid', $call->processed_payload['payment_status']);
+        $this->assertSame('buyer@example.com', $call->request_payload['customer']['email']);
+        $this->assertSame('[redacted]', $call->request_payload['auth_value']);
+        $this->assertSame('[redacted]', $call->request_payload['nested']['client_secret']);
+        $this->assertSame('2500.00', $call->verification_payload['amount']);
+        $this->assertNull($call->error_message);
+    }
+
+    public function test_duplicate_webhook_delivery_is_acknowledged_without_reverification(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+        $payload = ['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref];
+
+        $this->signedWebhook($payload)->assertOk()->assertJson(['received' => true]);
+        $this->signedWebhook($payload)->assertOk()->assertJson([
+            'received' => true,
+            'duplicate' => true,
+            'delivery_count' => 2,
+            'verification' => ['status' => 'success'],
+        ]);
+
+        $this->assertSame(1, ChapaWebhookCall::query()->count());
+        $this->assertSame(2, ChapaWebhookCall::query()->sole()->delivery_count);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSentCount(1);
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+    }
+
+    public function test_retryable_webhook_failure_is_logged_and_reprocessed_on_retry(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::sequence()
+            ->push(['status' => 'error', 'message' => 'Transaction not found'], 404)
+            ->push($this->verification($transaction->tx_ref))]);
+        $payload = ['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref];
+
+        $this->signedWebhook($payload)->assertStatus(503)->assertJson([
+            'received' => false,
+            'processing_status' => 'pending',
+        ]);
+        $this->signedWebhook($payload)->assertOk()->assertJson([
+            'received' => true,
+            'delivery_count' => 2,
+            'processing_status' => 'processed',
+            'verification' => ['status' => 'success'],
+        ]);
+
+        $call = ChapaWebhookCall::query()->sole();
+        $this->assertSame(2, $call->delivery_count);
+        $this->assertSame('processed', $call->processing_status);
+        $this->assertSame(200, $call->http_status);
+        $this->assertSame('success', $call->verification_payload['status']);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSentCount(2);
+    }
+
+    public function test_rejected_webhook_event_is_logged_without_contacting_chapa(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake();
+
+        $this->signedWebhook([
+            'event' => 'charge.unknown',
+            'tx_ref' => $transaction->tx_ref,
+        ])->assertUnprocessable()->assertJson([
+            'received' => false,
+            'processing_status' => 'rejected',
+        ]);
+
+        $call = ChapaWebhookCall::query()->sole();
+        $this->assertTrue($call->signature_valid);
+        $this->assertSame('charge.unknown', $call->event);
+        $this->assertSame(422, $call->http_status);
+        $this->assertSame('charge.unknown', $call->request_payload['event']);
+        $this->assertNull($call->verification_payload);
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        Http::assertNothingSent();
+    }
+
+    public function test_verification_endpoint_returns_verification_and_latest_webhook_summary(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+        $this->signedWebhook(['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref])
+            ->assertOk();
+        $paidAt = $transaction->fresh()->paid_at;
+        $historyCount = $order->histories()->count();
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertOk()
+            ->assertJsonPath('paid', true)
+            ->assertJsonPath('verification.status', 'success')
+            ->assertJsonPath('verification.amount', '2500.00')
+            ->assertJsonPath('verification.merchant_reference', $transaction->tx_ref)
+            ->assertJsonPath('webhook.received', true)
+            ->assertJsonPath('webhook.event', 'charge.success')
+            ->assertJsonPath('webhook.delivery_count', 1);
+
+        $this->assertSame(1, ChapaWebhookCall::query()->count());
+        $this->assertSame($historyCount, $order->histories()->count());
+        $this->assertSame($paidAt->timestamp, $transaction->fresh()->paid_at->timestamp);
+        Http::assertSentCount(2);
+    }
+
+    public function test_verification_endpoint_reports_when_no_webhook_has_arrived(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertOk()
+            ->assertJsonPath('paid', true)
+            ->assertJsonPath('verification.status', 'success')
+            ->assertJsonPath('webhook.received', false);
+
+        $this->assertSame(0, ChapaWebhookCall::query()->count());
+        Http::assertSentCount(1);
+    }
+
+    public function test_fresh_paid_webhook_reverification_rejects_a_tampered_amount(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $tampered = $this->verification($transaction->tx_ref);
+        $tampered['data']['amount'] = '1.00';
+        Http::fake(['*' => Http::sequence()
+            ->push($this->verification($transaction->tx_ref))
+            ->push($tampered)]);
+        $payload = ['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref];
+        $this->signedWebhook($payload)->assertOk();
+        $paidAt = $transaction->fresh()->paid_at;
+
+        $this->signedWebhook($payload + ['created_at' => '2026-12-18T12:00:00Z'])
+            ->assertUnprocessable()
+            ->assertJsonPath('received', false)
+            ->assertJsonPath('processing_status', 'failed')
+            ->assertJsonPath('verification.amount', '1.00');
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+        $this->assertSame($paidAt->timestamp, $transaction->fresh()->paid_at->timestamp);
+        $this->assertSame(2, ChapaWebhookCall::query()->count());
+        $this->assertSame('failed', ChapaWebhookCall::query()->latest('id')->first()->processing_status);
+        Http::assertSentCount(2);
+    }
+
+    public function test_paid_reverification_conflict_does_not_change_the_order_or_attempt(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $failed = $this->verification($transaction->tx_ref);
+        $failed['data']['status'] = 'failed';
+        Http::fake(['*' => Http::sequence()
+            ->push($this->verification($transaction->tx_ref))
+            ->push($failed)]);
+        $this->signedWebhook(['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref])
+            ->assertOk();
+        $paidAt = $transaction->fresh()->paid_at;
+        $historyCount = $order->histories()->count();
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/verify', ['order_number' => $order->order_number])
+            ->assertStatus(409)
+            ->assertJsonPath('received', false)
+            ->assertJsonPath('verification.status', 'failed');
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        $this->assertSame('paid', $transaction->fresh()->status);
+        $this->assertSame($paidAt->timestamp, $transaction->fresh()->paid_at->timestamp);
+        $this->assertSame($historyCount, $order->histories()->count());
+        Http::assertSentCount(2);
+    }
+
+    public function test_admin_webhook_audit_endpoints_are_role_protected(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+        $this->signedWebhook(['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref])
+            ->assertOk();
+        $call = ChapaWebhookCall::query()->sole();
+
+        $this->getJson('/api/v1/admin/chapa-webhooks')->assertForbidden();
+
+        $auditor = User::factory()->create(['is_active' => true]);
+        $auditor->assignRole('finance_auditor');
+        $this->actingAs($auditor);
+        $this->getJson('/api/v1/admin/chapa-webhooks')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $call->id)
+            ->assertJsonPath('data.0.verification.status', 'success');
+        $this->getJson('/api/v1/admin/chapa-webhooks/'.$call->id)
+            ->assertOk()
+            ->assertJsonPath('data.request_payload.tx_ref', $transaction->tx_ref)
+            ->assertJsonPath('data.verification.chapa_reference', 'CHAPA-REF-1');
+        $this->postJson('/api/v1/admin/chapa-webhooks/'.$call->id.'/reverify')
+            ->assertForbidden();
+        $this->get(ChapaWebhookCallResource::getUrl('index'))->assertOk();
+        $this->get(ChapaWebhookCallResource::getUrl('view', ['record' => $call]))->assertOk();
+
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_operations_manager_can_reverify_a_logged_webhook(): void
+    {
+        $this->seed(RolePermissionSeeder::class);
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::sequence()
+            ->push(['status' => 'error', 'message' => 'Transaction not found'], 404)
+            ->push($this->verification($transaction->tx_ref))]);
+        $this->signedWebhook(['event' => 'charge.success', 'tx_ref' => $transaction->tx_ref])
+            ->assertStatus(503);
+        $call = ChapaWebhookCall::query()->sole();
+
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        $this->actingAs($manager);
+        $this->postJson('/api/v1/admin/chapa-webhooks/'.$call->id.'/reverify')
+            ->assertOk()
+            ->assertJsonPath('reverified', true)
+            ->assertJsonPath('received', true)
+            ->assertJsonPath('processing_status', 'processed')
+            ->assertJsonPath('verification.status', 'success');
+
+        $call->refresh();
+        $this->assertSame('processed', $call->processing_status);
+        $this->assertSame(200, $call->http_status);
+        $this->assertSame(1, $call->reverification_count);
+        $this->assertSame(1, $call->delivery_count);
+        $this->assertNotNull($call->last_reverified_at);
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Http::assertSentCount(2);
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function signedWebhook(array $payload): TestResponse
+    {
+        $json = json_encode($payload, JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256', $json, 'webhook-secret');
+
+        return $this->call('POST', '/webhooks/chapa', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_CHAPA_SIGNATURE' => $signature,
+            'HTTP_USER_AGENT' => 'Kima Webhook Test',
+        ], $json);
+    }
+
     /** @return array{0: Order, 1: PaymentTransaction} */
     private function createPaymentAttempt(): array
     {
@@ -1103,18 +1494,22 @@ class ChapaPaymentTest extends TestCase
     }
 
     /** @param array<string, mixed> $verificationOverrides */
-    private function initializeV2(Order $order, array $verificationOverrides = [], int $verificationStatus = 200): PaymentTransaction
-    {
+    private function initializeV2(
+        Order $order,
+        array $verificationOverrides = [],
+        int $verificationStatus = 200,
+        string $checkoutReference = 'CH0Vn2VASWCi',
+    ): PaymentTransaction {
         config()->set('services.chapa.secret_key', 'CHAPA_TEST_secret');
         config()->set('services.chapa.api_version', 'v2');
         config()->set('services.chapa.base_url', 'https://api.chapa.global');
         config()->set('services.chapa.mode', 'test');
         $transaction = null;
-        Http::fake(function ($request) use (&$transaction, $verificationOverrides, $verificationStatus) {
+        Http::fake(function ($request) use (&$transaction, $verificationOverrides, $verificationStatus, $checkoutReference) {
             if (str_ends_with($request->url(), '/v2/payments/hosted')) {
                 return Http::response([
                     'status' => 'success',
-                    'data' => ['checkout_url' => 'https://checkout.chapa.global/CH0Vn2VASWCi'],
+                    'data' => ['checkout_url' => 'https://checkout.chapa.global/'.$checkoutReference],
                 ]);
             }
             if ($verificationStatus !== 200) {
@@ -1131,7 +1526,7 @@ class ChapaPaymentTest extends TestCase
     }
 
     /** @param array<string, mixed> $overrides
-     *  @return array<string, mixed>
+     * @return array<string, mixed>
      */
     private function v2Verification(PaymentTransaction $transaction, array $overrides = []): array
     {

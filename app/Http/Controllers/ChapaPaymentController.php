@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\PaymentException;
 use App\Exceptions\PaymentVerificationPendingException;
+use App\Models\ChapaWebhookCall;
 use App\Models\Order;
 use App\Services\ChapaService;
+use App\Services\ChapaWebhookService;
 use App\Support\OrderAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -91,15 +93,29 @@ class ChapaPaymentController extends Controller
         }
 
         try {
-            $order = $chapa->verifyAndRecord((string) $order->chapa_tx_ref);
-        } catch (PaymentVerificationPendingException $exception) {
-            return response()->json([
+            $result = $chapa->verifyAndRecordWithDetails((string) $order->chapa_tx_ref, refreshPaid: true);
+        } catch (PaymentException $exception) {
+            return $this->paymentError($exception, [
+                'verification' => null,
+                'webhook' => $this->webhookSummary($order),
+            ]);
+        }
+
+        $order = $result['order'];
+        $exception = $result['error'];
+        $context = [
+            'verification' => $result['verification'],
+            'webhook' => $this->webhookSummary($order),
+        ];
+        if ($exception instanceof PaymentVerificationPendingException) {
+            return response()->json(array_merge([
                 'status' => 'pending',
                 'paid' => false,
                 'message' => $exception->getMessage(),
-            ], 202);
-        } catch (PaymentException $exception) {
-            return $this->paymentError($exception);
+            ], $context), 202);
+        }
+        if ($exception instanceof PaymentException) {
+            return $this->paymentError($exception, $context);
         }
 
         OrderAccess::grant($request, $order);
@@ -108,14 +124,14 @@ class ChapaPaymentController extends Controller
             $request->session()->put('kima_clear_cart_order', $order->order_number);
         }
 
-        return response()->json([
+        return response()->json(array_merge([
             'status' => $order->payment_status->value,
             'paid' => $order->payment_status->value === 'paid',
             'orderStatus' => $order->status->value,
             'message' => $order->payment_status->value === 'paid'
                 ? 'Payment verified. Your Kima order is confirmed.'
                 : 'Payment has not been confirmed yet. No order has been marked as paid.',
-        ]);
+        ], $context));
     }
 
     public function retry(Request $request, ChapaService $chapa)
@@ -176,87 +192,35 @@ class ChapaPaymentController extends Controller
             ->with('success', 'Payment was already verified. No new payment was started; check the current tracking status.');
     }
 
-    public function webhook(Request $request, ChapaService $chapa): JsonResponse
+    public function webhook(Request $request, ChapaWebhookService $webhooks): JsonResponse
     {
-        $secret = (string) config('services.chapa.webhook_secret');
-        if ($secret === '') {
-            return response()->json(['message' => 'Webhook is not configured.'], 503);
-        }
-        if (! $this->validSignature($request, $secret)) {
-            return response()->json(['message' => 'Invalid webhook signature.'], 401);
-        }
-
-        $webhookType = $request->input('webhook_type');
-        if (is_string($webhookType) && $webhookType !== '') {
-            if ($webhookType === 'payout') {
-                return response()->json(['received' => true, 'ignored' => true]);
-            }
-            if ($webhookType !== 'payment') {
-                return response()->json(['message' => 'This Chapa webhook resource requires manual reconciliation.'], 422);
-            }
-
-            return $this->v2PaymentWebhook($request, $chapa);
-        }
-
-        $event = $request->string('event')->toString();
-        if (str_starts_with($event, 'payout.')) {
-            return response()->json(['received' => true, 'ignored' => true]);
-        }
-        if (! in_array($event, ['charge.success', 'charge.refunded', 'charge.reversed', 'charge.failed/cancelled'], true)) {
-            return response()->json(['message' => 'A supported charge event is required.'], 422);
-        }
-
-        $txRef = $request->input('tx_ref');
-        if (! is_string($txRef) || blank($txRef)) {
-            return response()->json(['message' => 'A transaction reference is required.'], 422);
-        }
-
-        try {
-            $order = $chapa->verifyAndRecord($txRef, $event);
-
-            return response()->json(['received' => true, 'status' => $order->payment_status->value]);
-        } catch (PaymentException $exception) {
-            return $this->paymentError($exception);
-        }
+        return $webhooks->handle($request);
     }
 
-    private function v2PaymentWebhook(Request $request, ChapaService $chapa): JsonResponse
+    /** @return array<string, mixed> */
+    private function webhookSummary(Order $order): array
     {
-        $events = [
-            'payment.success' => 'success',
-            'payment.failed' => 'failed',
-            'payment.cancelled' => 'cancelled',
-            'payment.incomplete' => 'incomplete',
-            'payment.auth_needed' => 'auth_needed',
-            'payment.blocked' => 'blocked',
+        $call = ChapaWebhookCall::query()
+            ->where('order_id', $order->id)
+            ->where('signature_valid', true)
+            ->orderByDesc('last_received_at')
+            ->orderByDesc('id')
+            ->first();
+        if (! $call) {
+            return ['received' => false];
+        }
+
+        return [
+            'received' => true,
+            'event' => $call->event,
+            'provider_status' => $call->provider_status,
+            'processing_status' => $call->processing_status,
+            'http_status' => $call->http_status,
+            'delivery_count' => $call->delivery_count,
+            'first_received_at' => $call->first_received_at?->toISOString(),
+            'last_received_at' => $call->last_received_at?->toISOString(),
+            'processed_at' => $call->processed_at?->toISOString(),
         ];
-        $event = $request->string('event')->toString();
-        if (! isset($events[$event])) {
-            return response()->json(['message' => 'A supported payment event is required.'], 422);
-        }
-        $status = $request->input('status');
-        if (! is_string($status) || ! hash_equals($events[$event], strtolower($status))) {
-            return response()->json(['message' => 'The payment event and status disagree.'], 422);
-        }
-        $mode = $request->input('mode');
-        if ($mode !== null && (! is_scalar($mode)
-            || ! hash_equals(strtolower((string) config('services.chapa.mode')), strtolower((string) $mode)))) {
-            return response()->json(['message' => 'The webhook environment does not match this store.'], 422);
-        }
-        $reference = $request->input('merchant_reference');
-        if (! is_string($reference) || blank($reference)) {
-            return response()->json(['message' => 'A merchant reference is required.'], 422);
-        }
-
-        try {
-            // The authenticated event is only a signal. Verification below is
-            // still required before any order can be marked as paid.
-            $order = $chapa->verifyAndRecord($reference, $event);
-
-            return response()->json(['received' => true, 'status' => $order->payment_status->value]);
-        } catch (PaymentException $exception) {
-            return $this->paymentError($exception);
-        }
     }
 
     private function reference(Request $request): string
@@ -292,23 +256,15 @@ class ChapaPaymentController extends Controller
             ->with('error', $message.' Enter your order number and checkout email or phone to check again.');
     }
 
-    private function validSignature(Request $request, string $secret): bool
-    {
-        $chapaSignature = $request->header('chapa-signature');
-        $payloadSignature = $request->header('x-chapa-signature');
-        $expectedChapa = hash_hmac('sha256', $secret, $secret);
-        $expectedPayload = hash_hmac('sha256', $request->getContent(), $secret);
-
-        return (is_string($chapaSignature) && hash_equals($expectedChapa, $chapaSignature))
-            || (is_string($payloadSignature) && hash_equals($expectedPayload, $payloadSignature));
-    }
-
-    private function paymentError(PaymentException $exception): JsonResponse
+    private function paymentError(PaymentException $exception, array $context = []): JsonResponse
     {
         if ($exception->httpStatus >= 500 && ! $exception instanceof PaymentVerificationPendingException) {
             report($exception);
         }
 
-        return response()->json(['received' => false, 'message' => $exception->getMessage()], $exception->httpStatus);
+        return response()->json(array_merge([
+            'received' => false,
+            'message' => $exception->getMessage(),
+        ], $context), $exception->httpStatus);
     }
 }

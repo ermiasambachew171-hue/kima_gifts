@@ -57,7 +57,7 @@ The simulator returns 404 unless every condition holds. It is unavailable in pro
 
 ## Forms and legal information
 
-Reusable wrappers use the installed Multiselect, DatePicker, and international phone libraries. Server-side validation still applies, including international phone rules, gift options, aggregate stock, add-on eligibility, and current database prices. Legal links open the same copy used by `/privacy` and `/terms` in a modal without clearing the current form. The Contact form posts to a throttled Laravel endpoint and sends through the configured mailer to `MAIL_TO_ADDRESS`, with the customer as reply-to; static preview clearly reports that delivery is unavailable.
+Reusable wrappers use the installed Multiselect, DatePicker, and international phone libraries. Server-side validation still applies, including international phone rules, explicit gift options, aggregate stock across locked gifts and extras, occasion eligibility, and current database prices. Legal links open the same copy used by `/privacy` and `/terms` in a modal without clearing the current form. The Contact form posts to a throttled Laravel endpoint and sends through the configured mailer to `MAIL_TO_ADDRESS`, with the customer as reply-to; static preview clearly reports that delivery is unavailable.
 
 ## Demo administration
 
@@ -76,7 +76,7 @@ Shield's destructive CLI commands are prohibited automatically when `APP_ENV=pro
 
 ## Storefront
 
-The storefront includes the luxury homepage, filterable catalog, configurable products, surprise-package builder with individual gifts and package add-ons, artist directory and booking selection, consented moments gallery, dual-audience checkout, authenticated customer dashboard, and credential-protected seven-stage tracking. Gift options and quantities remain separate cart lines, stock is checked across all configurations, and checkout displays server-returned line totals before submitting the same server-priced payload. Demo data is used only in the explicit Vite preview; Laravel requests use database-backed serializers and server-recalculated order totals.
+The storefront includes the luxury homepage, filterable catalog, configurable products, occasion pages with administrator-owned preconfigured gift bundles, independent Standard/VIP/VVIP service tiers, eligible non-preset gift extras, assigned-artist booking where required, consented moments gallery, complete delivery checkout, authenticated customer dashboard, and credential-protected seven-stage tracking. Standard never includes an artist; VIP/VVIP require an available artist assigned to the occasion, an offered service, and a valid future date. Gift presets are locked and complete, while extras require explicit options. Stock is checked across every locked and extra configuration, and checkout displays server-returned line totals before submitting the same server-priced payload. Legacy package-only, tier-only, gift-only, mismatched, and paid-add-on payloads are rejected. Demo data is used only in the explicit Vite preview; Laravel requests use database-backed serializers and server-recalculated order totals.
 
 ## Verification
 

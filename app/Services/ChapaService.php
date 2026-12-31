@@ -146,6 +146,28 @@ class ChapaService
 
     public function verifyAndRecord(string $reference, ?string $event = null): Order
     {
+        $result = $this->verifyAndRecordWithDetails($reference, $event);
+        if ($result['error'] instanceof PaymentException) {
+            throw $result['error'];
+        }
+
+        return $result['order'];
+    }
+
+    /**
+     * Verify and record a payment while retaining the safe provider fields for
+     * webhook audits and authorized verification responses. Payment errors are
+     * returned so an audit can be committed with the attempt; the legacy
+     * verifyAndRecord() wrapper above rethrows them for existing callers.
+     *
+     * @return array{order: Order, transaction: PaymentTransaction, verification: array<string, mixed>|null, error: PaymentException|null, replayed: bool, history: OrderStatusHistory|null}
+     */
+    public function verifyAndRecordWithDetails(
+        string $reference,
+        ?string $event = null,
+        bool $refreshPaid = false,
+        bool $notify = true,
+    ): array {
         $transaction = PaymentTransaction::with('order')
             ->where('tx_ref', $reference)
             ->orWhere('chapa_reference', $reference)
@@ -158,32 +180,98 @@ class ChapaService
             Log::warning('Chapa verification rejected for a non-Chapa order', ['order_id' => $transaction->order_id]);
             throw new PaymentException('This payment attempt does not belong to the Chapa flow.', 409);
         }
-        if ($transaction->status === 'paid'
+        if (! $refreshPaid
+            && $transaction->status === 'paid'
             && $transaction->order->payment_status === PaymentStatus::Paid
             && in_array($event, [null, '', 'charge.success', 'payment.success'], true)) {
             // A previous transport failure must not permanently suppress the
             // receipt; the persisted sent marker makes this replay safe.
-            app(CustomerMailer::class)->paymentConfirmed($transaction->order);
+            $result = [
+                'order' => $transaction->order,
+                'transaction' => $transaction,
+                'verification' => null,
+                'error' => null,
+                'replayed' => true,
+                'history' => null,
+            ];
+            if ($notify) {
+                $this->sendVerificationNotifications($result);
+            }
 
-            return $transaction->order;
+            return $result;
         }
 
-        $data = $this->verify($transaction);
-        $result = $this->recordVerification($transaction->id, $data, $event);
+        $data = null;
+        try {
+            $data = $this->verify($transaction);
+            $recorded = $this->recordVerification($transaction->id, $data, $event, $refreshPaid);
+        } catch (PaymentException $exception) {
+            return [
+                'order' => $transaction->order->fresh(),
+                'transaction' => $transaction->fresh(),
+                'verification' => $data === null ? null : $this->verificationInformation($data, $transaction),
+                'error' => $exception,
+                'replayed' => false,
+                'history' => null,
+            ];
+        }
 
+        $transaction = $transaction->fresh();
+        $result = [
+            'order' => $recorded['order'],
+            'transaction' => $transaction,
+            'verification' => $this->verificationInformation($data, $transaction),
+            'error' => null,
+            'replayed' => false,
+            'history' => $recorded['history'],
+        ];
+        if ($notify) {
+            $this->sendVerificationNotifications($result);
+        }
+
+        return $result;
+    }
+
+    /** @param array<string, mixed> $result */
+    public function sendVerificationNotifications(array $result): void
+    {
+        $order = $result['order'];
+        $history = $result['history'] ?? null;
         $mailer = app(CustomerMailer::class);
-        if ($result['order']->payment_status === PaymentStatus::Paid) {
-            $mailer->paymentConfirmed($result['order']);
+        if ($order->payment_status === PaymentStatus::Paid) {
+            $mailer->paymentConfirmed($order);
         }
-        if ($result['history'] instanceof OrderStatusHistory
-            && $result['history']->status !== OrderStatus::PaymentConfirmed
-            && filled($result['history']->public_note)) {
+        if ($history instanceof OrderStatusHistory
+            && $history->status !== OrderStatus::PaymentConfirmed
+            && filled($history->public_note)) {
             // Inventory-review and other customer-facing notes remain separate
             // from the receipt; internal-only failure/refund audits are not mailed.
-            $mailer->statusUpdated($result['order'], $result['history']);
+            $mailer->statusUpdated($order, $history);
         }
+    }
 
-        return $result['order'];
+    /** @return array<string, mixed> */
+    private function verificationInformation(array $data, PaymentTransaction $transaction): array
+    {
+        $serviceFee = $data['service_fee'] ?? null;
+        $netAmount = $data['net_amount'] ?? null;
+
+        return [
+            'api_version' => $this->transactionVersion($transaction),
+            'status' => strtolower((string) ($data['status'] ?? '')),
+            'amount' => isset($data['amount']) ? (string) $data['amount'] : null,
+            'amount_minor_units' => $data['amount_minor_units'] ?? null,
+            'currency' => isset($data['currency']) ? strtoupper((string) $data['currency']) : null,
+            'merchant_reference' => isset($data['tx_ref']) ? (string) $data['tx_ref'] : null,
+            'chapa_reference' => isset($data['reference']) || isset($data['ref_id'])
+                ? (string) ($data['reference'] ?? $data['ref_id'])
+                : null,
+            'mode' => isset($data['mode']) ? strtolower((string) $data['mode']) : null,
+            'service_fee' => $serviceFee === null ? null : (string) $serviceFee,
+            'service_fee_minor_units' => $data['service_fee_minor_units'] ?? null,
+            'net_amount' => $netAmount === null ? null : (string) $netAmount,
+            'verified_at' => now()->toISOString(),
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -221,14 +309,24 @@ class ChapaService
     }
 
     /** @return array{order: Order, history: ?OrderStatusHistory} */
-    private function recordVerification(int $transactionId, array $data, ?string $event): array
-    {
-        return DB::transaction(function () use ($transactionId, $data, $event): array {
+    private function recordVerification(
+        int $transactionId,
+        array $data,
+        ?string $event,
+        bool $validatePaidReplay = false,
+    ): array {
+        return DB::transaction(function () use ($transactionId, $data, $event, $validatePaidReplay): array {
             $transaction = PaymentTransaction::query()->lockForUpdate()->findOrFail($transactionId);
             $order = Order::query()->lockForUpdate()->findOrFail($transaction->order_id);
-            if ($transaction->status === 'paid'
+            $successEvent = in_array($event, [null, '', 'charge.success', 'payment.success'], true);
+            $paidAttempt = $validatePaidReplay && $successEvent
+                && $transaction->status === 'paid'
+                && $order->payment_status === PaymentStatus::Paid;
+            $currentPaidReplay = $paidAttempt
+                && hash_equals((string) $order->chapa_tx_ref, (string) $transaction->tx_ref);
+            if (! $validatePaidReplay && $transaction->status === 'paid'
                 && $order->payment_status === PaymentStatus::Paid
-                && in_array($event, [null, '', 'charge.success', 'payment.success'], true)) {
+                && $successEvent) {
                 return ['order' => $order, 'history' => null];
             }
 
@@ -239,6 +337,9 @@ class ChapaService
             }
             $verifiedStatus = strtolower((string) $data['status']);
             $status = $this->eventStatus($event, $verifiedStatus);
+            if ($paidAttempt && $status !== 'success') {
+                throw new PaymentException('Chapa did not reconfirm the recorded payment. No order status was changed; manual review is required.', 409);
+            }
             $reference = (string) $referenceData;
             $mode = strtolower((string) $data['mode']);
             $history = null;
@@ -254,6 +355,15 @@ class ChapaService
                 if ($order->payment_status === PaymentStatus::Refunded || in_array($transaction->status, ['refunded', 'reversed'], true)) {
                     throw new PaymentException('A refunded payment requires manual review before any status change.', 409);
                 }
+                if ($currentPaidReplay) {
+                    // The fresh response passed every check for the same paid
+                    // attempt. Preserve its original paid timestamp and do not
+                    // misreport this re-verification as a duplicate payment.
+                    $transaction->update(['status' => 'paid', 'chapa_reference' => $reference, 'mode' => $mode]);
+
+                    return ['order' => $order->fresh(), 'history' => null];
+                }
+
                 $wasPaid = $order->payment_status === PaymentStatus::Paid;
                 $transaction->update(['status' => 'paid', 'chapa_reference' => $reference, 'mode' => $mode, 'paid_at' => now()]);
 
@@ -361,10 +471,38 @@ class ChapaService
         $mode = strtolower((string) $data['mode']);
         $expectedMode = $this->mode();
         $transactionMode = strtolower((string) $transaction->mode);
+        $version = $this->transactionVersion($transaction);
+        $received = ['amount' => $amount, 'currency' => $currency, 'mode' => $mode];
 
         $referenceMatches = hash_equals((string) $transaction->tx_ref, $txRef);
-        $transactionAmountMatches = abs($amount - (float) $transaction->amount) <= 0.001;
-        $orderAmountMatches = abs($amount - (float) $order->total_amount) <= 0.001;
+        if ($version === 'v2') {
+            // Chapa may report either the initialized gross amount or that
+            // amount plus its explicitly reported service fee. Compare in
+            // integer minor units and never infer a fee from the difference.
+            $expectedTransactionAmount = $this->decimalToMinorUnits($transaction->amount);
+            $expectedOrderAmount = $this->decimalToMinorUnits($order->total_amount);
+            $grossAmount = $data['amount_minor_units'];
+            $serviceFee = $data['service_fee_minor_units'];
+            $netAmount = $grossAmount - $serviceFee;
+            $hasServiceFee = $data['service_fee_provided'];
+
+            $grossTransactionMatches = $grossAmount === $expectedTransactionAmount;
+            $grossOrderMatches = $grossAmount === $expectedOrderAmount;
+            $netTransactionMatches = $hasServiceFee && $netAmount === $expectedTransactionAmount;
+            $netOrderMatches = $hasServiceFee && $netAmount === $expectedOrderAmount;
+            // A gross match to one record and a net match to the other must
+            // never be combined after the order total has changed.
+            $expectedAmountsMatch = $expectedTransactionAmount === $expectedOrderAmount;
+            $transactionAmountMatches = $expectedAmountsMatch && ($grossTransactionMatches || $netTransactionMatches);
+            $orderAmountMatches = $expectedAmountsMatch && ($grossOrderMatches || $netOrderMatches);
+
+            $received['service_fee'] = $hasServiceFee ? (float) $data['service_fee'] : null;
+            $received['net_amount'] = $hasServiceFee ? (float) $data['net_amount'] : null;
+        } else {
+            $transactionAmountMatches = abs($amount - (float) $transaction->amount) <= 0.001;
+            $orderAmountMatches = abs($amount - (float) $order->total_amount) <= 0.001;
+        }
+
         $currencyMatches = hash_equals((string) $order->currency, $currency);
         $currentModeMatches = hash_equals($expectedMode, $mode);
         $initializedModeMatches = $transactionMode !== '' && hash_equals($transactionMode, $mode);
@@ -395,7 +533,7 @@ class ChapaService
             Log::warning('Chapa verification details mismatch', [
                 'order_id' => $order->id,
                 'transaction_id' => $transaction->id,
-                'api_version' => $this->transactionVersion($transaction),
+                'api_version' => $version,
                 'fields' => $mismatches,
                 'expected' => [
                     'transaction_amount' => (float) $transaction->amount,
@@ -404,11 +542,7 @@ class ChapaService
                     'current_mode' => $expectedMode,
                     'initialized_mode' => $transactionMode,
                 ],
-                'received' => [
-                    'amount' => $amount,
-                    'currency' => $currency,
-                    'mode' => $mode,
-                ],
+                'received' => $received,
             ]);
 
             throw new PaymentException('Verified transaction details do not match this order.', 422);
@@ -648,15 +782,39 @@ class ChapaService
 
     private function minorUnits(mixed $amount): int
     {
-        if (! is_numeric($amount)) {
-            throw new PaymentException('A payment requires a valid order total.', 422);
-        }
-        $units = (int) round(((float) $amount) * 100);
+        $units = $this->decimalToMinorUnits($amount);
         if ($units < 100) {
             throw new PaymentException('Chapa v2 requires a minimum payment of 1.00 in the order currency.', 422);
         }
 
         return $units;
+    }
+
+    private function decimalToMinorUnits(mixed $amount): int
+    {
+        if (! is_numeric($amount)) {
+            throw new PaymentException('A payment requires a valid order total.', 422);
+        }
+        $minorUnits = ((float) $amount) * 100;
+        $units = (int) round($minorUnits);
+        if (abs($minorUnits - $units) > 0.0001) {
+            throw new PaymentException('A payment requires an order total with at most two decimal places.', 422);
+        }
+
+        return $units;
+    }
+
+    private function v2MinorUnits(mixed $value, string $field): int
+    {
+        $number = is_numeric($value) ? (float) $value : NAN;
+        if (! is_finite($number)
+            || floor($number) !== $number
+            || $number > PHP_INT_MAX
+            || $number < PHP_INT_MIN) {
+            throw new PaymentException("Chapa returned an invalid {$field}.", 422);
+        }
+
+        return (int) $number;
     }
 
     /** @return array<string, mixed> */
@@ -667,8 +825,16 @@ class ChapaService
                 throw new PaymentException('Chapa returned incomplete transaction details.', 422);
             }
         }
-        if (! is_numeric($data['amount']) || (float) $data['amount'] !== floor((float) $data['amount'])) {
+        $amount = $this->v2MinorUnits($data['amount'], 'minor-unit transaction amount');
+        if ($amount < 0) {
             throw new PaymentException('Chapa returned an invalid minor-unit transaction amount.', 422);
+        }
+        $hasServiceFee = array_key_exists('service_fee', $data);
+        $serviceFee = $hasServiceFee
+            ? $this->v2MinorUnits($data['service_fee'], 'minor-unit service fee')
+            : 0;
+        if ($serviceFee < 0 || $serviceFee > $amount) {
+            throw new PaymentException('Chapa returned an invalid minor-unit service fee.', 422);
         }
         $mode = $data['mode'] ?? $body['mode'] ?? $transaction->mode;
         $reference = $data['chapa_reference'] ?? '';
@@ -678,11 +844,16 @@ class ChapaService
 
         return [
             'status' => strtolower((string) $data['status']),
-            'amount' => number_format(((float) $data['amount']) / 100, 2, '.', ''),
+            'amount' => number_format($amount / 100, 2, '.', ''),
+            'service_fee' => $hasServiceFee ? number_format($serviceFee / 100, 2, '.', '') : null,
+            'net_amount' => $hasServiceFee ? number_format(($amount - $serviceFee) / 100, 2, '.', '') : null,
             'currency' => strtoupper((string) $data['currency']),
             'tx_ref' => (string) $data['merchant_reference'],
             'mode' => strtolower((string) $mode),
             'reference' => (string) $reference,
+            'amount_minor_units' => $amount,
+            'service_fee_minor_units' => $serviceFee,
+            'service_fee_provided' => $hasServiceFee,
         ];
     }
 

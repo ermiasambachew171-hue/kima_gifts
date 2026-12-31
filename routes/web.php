@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChapaPaymentController;
+use App\Http\Controllers\ChapaWebhookCallController;
 use App\Http\Controllers\CheckoutController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\CustomerDashboardController;
@@ -50,6 +51,12 @@ Route::prefix('api/v1')->group(function () {
     Route::post('/checkout/chapa/initialize', [CheckoutController::class, 'storeJson'])->middleware(['auth', 'throttle:20,1', 'recaptcha:checkout']);
     Route::get('/orders/track', [OrderTrackingController::class, 'json'])->middleware('throttle:30,1');
     Route::post('/orders/{orderNumber}/feedback', [CustomerFeedbackController::class, 'storeJson'])->middleware('throttle:6,1');
+});
+Route::middleware(['auth', 'throttle:60,1'])->prefix('api/v1/admin')->group(function () {
+    Route::get('/chapa-webhooks', [ChapaWebhookCallController::class, 'index'])->name('admin.chapa-webhooks.index');
+    Route::get('/chapa-webhooks/{chapaWebhookCall}', [ChapaWebhookCallController::class, 'show'])->name('admin.chapa-webhooks.show');
+    Route::post('/chapa-webhooks/{chapaWebhookCall}/reverify', [ChapaWebhookCallController::class, 'reverify'])
+        ->middleware('throttle:10,1')->name('admin.chapa-webhooks.reverify');
 });
 Route::get('/about', [StorefrontController::class, 'about'])->name('about');
 Route::get('/contact', [StorefrontController::class, 'contact'])->name('contact');
