@@ -45,6 +45,7 @@ Route::post('/payment/demo/retry', [DemoPaymentController::class, 'retry'])->mid
 Route::prefix('api/v1')->group(function () {
     Route::post('/currency', [StorefrontApiController::class, 'currency'])->middleware('throttle:30,1');
     Route::get('/artists/{artist}/availability', [StorefrontApiController::class, 'availability'])->middleware('throttle:60,1');
+    Route::post('/artists/{artist}/availability/configuration', [StorefrontApiController::class, 'configurationAvailability'])->middleware('throttle:60,1');
     Route::post('/cart/calculate', [StorefrontApiController::class, 'calculate'])->middleware('throttle:60,1');
     Route::post('/checkout/chapa/initialize', [CheckoutController::class, 'storeJson'])->middleware(['auth', 'throttle:20,1', 'recaptcha:checkout']);
     Route::get('/orders/track', [OrderTrackingController::class, 'json'])->middleware('throttle:30,1');

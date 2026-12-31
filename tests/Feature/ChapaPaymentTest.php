@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
+use App\Mail\OrderPaymentConfirmed;
 use App\Mail\OrderStatusUpdated;
 use App\Models\Category;
 use App\Models\Order;
@@ -12,6 +13,7 @@ use App\Models\PaymentTransaction;
 use App\Models\Product;
 use App\Models\User;
 use App\Services\ChapaService;
+use App\Services\CustomerMailer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -66,6 +68,13 @@ class ChapaPaymentTest extends TestCase
                 && $request['amount'] === '2500.00'
                 && $request['currency'] === 'ETB'
                 && $request['tx_ref'] === $order->chapa_tx_ref;
+        });
+        Http::assertSent(function ($request) use ($order): bool {
+            $invoices = $request['meta']['invoices'] ?? [];
+
+            return $request['customization']['title'] === "Kima Gifts · {$order->order_number}"
+                && str_contains($request['customization']['description'], "Payment of ETB 2,500.00 for order {$order->order_number}")
+                && end($invoices) === ['key' => 'Total (ETB)', 'value' => '2,500.00'];
         });
     }
 
@@ -173,36 +182,128 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame(3, $product->fresh()->stock_quantity);
         $this->assertNotNull($order->inventory_committed_at);
         Http::assertSentCount(1);
-        Mail::assertSent(OrderStatusUpdated::class, 1);
-        Mail::assertSent(OrderStatusUpdated::class, function (OrderStatusUpdated $mail) use ($order): bool {
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+        Mail::assertNotSent(OrderStatusUpdated::class);
+        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail) use ($order): bool {
             $this->assertTrue($mail->hasTo('buyer@example.com'));
-            $this->assertSame("Kima order {$order->order_number}: Payment Confirmed", $mail->envelope()->subject);
+            $this->assertSame("Kima payment confirmed: {$order->order_number}", $mail->envelope()->subject);
             $html = $mail->render();
             $this->assertStringContainsString('Kima Gifts', $html);
             $this->assertStringContainsString($order->order_number, $html);
-            $this->assertStringContainsString('Payment Confirmed', $html);
+            $this->assertStringContainsString('Payment confirmed', $html);
+            $this->assertStringContainsString('Test Buyer', $html);
+            $this->assertStringContainsString('Test Recipient', $html);
+            $this->assertStringContainsString('Test address', $html);
+            $this->assertStringContainsString('2 × Roses', $html);
+            $this->assertStringContainsString('ETB 2,500.00', $html);
+            $this->assertStringContainsString('CHAPA-REF-1', $html);
 
             return true;
         });
+        $this->assertNotNull($order->fresh()->payment_receipt_sent_at);
     }
 
-    public function test_status_mail_failure_does_not_undo_a_verified_payment(): void
+    public function test_payment_receipt_contains_complete_private_order_and_itemized_price_snapshot(): void
+    {
+        $order = $this->createOrder();
+        $this->assertFalse(app(CustomerMailer::class)->paymentConfirmed($order));
+        Mail::assertNothingSent();
+
+        $category = Category::create(['name' => 'Receipt Flowers', 'slug' => 'receipt-flowers']);
+        $product = Product::create([
+            'category_id' => $category->id, 'name' => 'Receipt Roses', 'slug' => 'receipt-roses', 'sku' => 'RECEIPT-ROSES',
+            'short_description' => 'Roses', 'description' => 'Roses', 'price_etb' => 1200, 'price_usd' => 20,
+            'stock_quantity' => 5, 'is_active' => true,
+        ]);
+        $attribute = $product->attributes()->create(['name' => 'Packaging', 'is_required' => true]);
+        $option = $attribute->options()->create(['label' => 'Gold Box', 'extra_price_etb' => 200, 'extra_price_usd' => 4]);
+        $order->items()->create([
+            'product_id' => $product->id, 'product_name' => $product->name, 'quantity' => 2,
+            'unit_price' => 1200, 'total_price' => 2400,
+            'selected_options' => [$attribute->id => $option->id],
+        ]);
+        $artist = $this->fixtureArtist(['name' => 'Receipt Artist', 'available_services' => ['Live Song']]);
+        $offer = $artist->serviceOffers()->with('service')->sole();
+        $tier = $this->fixturePackage('service_tier', 'vip', ['name' => 'VIP Receipt Tier']);
+        $order->update([
+            'buyer_city' => 'Addis Ababa',
+            'recipient_email' => 'recipient@example.com',
+            'recipient_alternate_phone' => '+251933000000',
+            'nearby_landmark' => 'Friendship Center',
+            'delivery_address' => '24 Receipt Avenue',
+            'special_instructions' => 'Call on arrival.',
+            'greeting_card_message' => "A receipt gift message.\nSecond line.",
+            'is_anonymous' => true,
+            'service_package_id' => $tier->id,
+            'artist_id' => $artist->id,
+            'artist_service_id' => $offer->service->id,
+            'artist_service' => $offer->service->name,
+            'artist_service_reference' => $offer->service->slug,
+            'artist_booking_status' => 'pending',
+            'subtotal' => 2400,
+            'package_fee' => 500,
+            'service_fee' => 700,
+            'artist_fee' => 1500,
+            'bundle_delivery_fee' => 100,
+            'service_delivery_fee' => 250,
+            'delivery_fee' => 350,
+            'total_amount' => 5450,
+            'payment_status' => PaymentStatus::Paid,
+            'payment_reference' => 'RECEIPT-REF-123',
+            'paid_at' => now(),
+        ]);
+
+        $this->assertTrue(app(CustomerMailer::class)->paymentConfirmed($order));
+
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail) use ($order, $artist, $tier): bool {
+            $html = $mail->render();
+            foreach ([
+                'buyer@example.com', '+251911000000', 'Ethiopia', 'Addis Ababa',
+                'Test Recipient', 'recipient@example.com', '+251922000000', '+251933000000',
+                '24 Receipt Avenue', 'Bole', 'Friendship Center', '10:00 - 12:00', 'Call on arrival.',
+                $order->delivery_date->format('M d, Y'), 'A receipt gift message.', 'Second line.', 'Anonymous sender',
+                '2 × Receipt Roses', 'Packaging: Gold Box', $order->occasion->name,
+                $order->package->name.' fee', $tier->name.' fee', 'Receipt Artist', 'Live Song',
+                'Gifts and extras subtotal', 'Bundle delivery', 'Tier delivery / equipment', 'Total paid',
+                'ETB 2,400.00', 'ETB 500.00', 'ETB 700.00', 'ETB 1,500.00',
+                'ETB 100.00', 'ETB 250.00', 'ETB 5,450.00', 'RECEIPT-REF-123', 'Chapa', 'Paid at:',
+                'Current order status:', 'Order Received',
+            ] as $expected) {
+                $this->assertStringContainsString($expected, $html);
+            }
+
+            return true;
+        });
+        $this->assertNotNull($order->fresh()->payment_receipt_sent_at);
+    }
+
+    public function test_receipt_mail_failure_does_not_undo_payment_and_replay_retries_the_receipt(): void
     {
         [$order, $transaction] = $this->createPaymentAttempt();
         Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
-        Mail::shouldReceive('to')->once()->with('buyer@example.com')->andThrow(new RuntimeException('SMTP unavailable'));
+        $failedSend = \Mockery::mock();
+        $failedSend->shouldReceive('send')->once()->andThrow(new RuntimeException('SMTP unavailable'));
+        $successfulSend = \Mockery::mock();
+        $successfulSend->shouldReceive('send')->once()->with(\Mockery::type(OrderPaymentConfirmed::class));
+        Mail::shouldReceive('to')->twice()->with('buyer@example.com')->andReturn($failedSend, $successfulSend);
         Log::shouldReceive('error')->once()->with(
             'Customer email could not be sent',
-            \Mockery::on(fn (array $context): bool => ($context['type'] ?? null) === 'order_status_updated'
+            \Mockery::on(fn (array $context): bool => ($context['type'] ?? null) === 'payment_confirmed'
                 && ($context['order_id'] ?? null) === $order->id
                 && ($context['exception'] ?? null) === 'SMTP unavailable'),
         );
 
         $paid = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
+        $this->assertNull($paid->fresh()->payment_receipt_sent_at);
+        $replayed = app(ChapaService::class)->verifyAndRecord($transaction->tx_ref);
 
         $this->assertSame(PaymentStatus::Paid, $paid->payment_status);
         $this->assertSame(OrderStatus::PaymentConfirmed, $paid->status);
         $this->assertSame('paid', $transaction->fresh()->status);
+        $this->assertSame(PaymentStatus::Paid, $replayed->payment_status);
+        $this->assertNotNull($replayed->fresh()->payment_receipt_sent_at);
+        Http::assertSentCount(1);
     }
 
     public function test_verification_rejects_a_tampered_amount_without_fulfilling(): void
@@ -246,7 +347,16 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
         $this->assertSame(1, $product->fresh()->stock_quantity);
         $this->assertNull($order->fresh()->inventory_committed_at);
-        Mail::assertNothingSent();
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail): bool {
+            $html = $mail->render();
+            $this->assertStringContainsString('Current order status:', $html);
+            $this->assertStringContainsString('Order Received', $html);
+
+            return true;
+        });
+        Mail::assertSent(OrderStatusUpdated::class, 1);
+        $this->assertNotNull($order->fresh()->payment_receipt_sent_at);
     }
 
     public function test_webhook_rejects_an_invalid_signature_before_http_verification(): void
@@ -713,7 +823,7 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame('v2', $transaction->api_version);
         $this->assertSame('CH0Vn2VASWCi', $transaction->chapa_reference);
         $this->assertSame('test', $transaction->mode);
-        Http::assertSent(function ($request) use ($transaction): bool {
+        Http::assertSent(function ($request) use ($transaction, $order): bool {
             return $request->method() === 'POST'
                 && $request->url() === 'https://api.chapa.global/v2/payments/hosted'
                 && $request->header('Authorization')[0] === 'Bearer CHAPA_TEST_secret'
@@ -723,6 +833,8 @@ class ChapaPaymentTest extends TestCase
                 && $request['merchant_reference'] === $transaction->tx_ref
                 && $request['customer']['email'] === 'buyer@example.com'
                 && $request['customer']['phone_number'] === '251911000000'
+                && $request['customization']['title'] === "Kima Gifts · {$order->order_number}"
+                && str_contains($request['customization']['description'], "Payment of ETB 2,500.00 for order {$order->order_number}")
                 && str_contains($request['return_url'], 'trx_ref='.rawurlencode($transaction->tx_ref));
         });
     }
@@ -865,6 +977,86 @@ class ChapaPaymentTest extends TestCase
         $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
         $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
         $this->assertSame('initialized', $transaction->fresh()->status);
+    }
+
+    public function test_retry_redirects_to_tracking_when_the_existing_attempt_is_verified_paid(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response($this->verification($transaction->tx_ref))]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/retry', ['order_number' => $order->order_number])
+            ->assertRedirect(route('orders.track', ['order' => $order->order_number]))
+            ->assertSessionHas('kima_clear_cart', true)
+            ->assertSessionHas('kima_clear_cart_order', $order->order_number);
+
+        $this->assertSame(1, $order->paymentTransactions()->count());
+        $this->assertSame(PaymentStatus::Paid, $order->fresh()->payment_status);
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET');
+    }
+
+    public function test_retry_does_not_initialize_another_attempt_while_verification_is_pending(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        Http::fake(['*' => Http::response(['status' => 'error', 'message' => 'Transaction not found'], 404)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/retry', ['order_number' => $order->order_number])
+            ->assertUnprocessable()->assertJsonValidationErrors('order_number');
+
+        $this->assertSame(1, $order->paymentTransactions()->count());
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+        Mail::assertNothingSent();
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET');
+    }
+
+    public function test_retry_reuses_an_initialized_hosted_url_after_verifying_it(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $checkoutUrl = 'https://checkout.chapa.co/existing-checkout';
+        $transaction->update(['checkout_url' => $checkoutUrl]);
+        $verification = $this->verification($transaction->tx_ref);
+        $verification['data']['status'] = 'pending';
+        Http::fake(['*' => Http::response($verification)]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/retry', ['order_number' => $order->order_number])
+            ->assertRedirect($checkoutUrl);
+
+        $this->assertSame(1, $order->paymentTransactions()->count());
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertSame('initialized', $transaction->fresh()->status);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => $request->method() === 'GET');
+    }
+
+    public function test_retry_creates_a_new_attempt_only_after_an_authoritative_failure(): void
+    {
+        [$order, $transaction] = $this->createPaymentAttempt();
+        $transaction->update(['checkout_url' => 'https://checkout.chapa.co/old-checkout']);
+        $failed = $this->verification($transaction->tx_ref);
+        $failed['data']['status'] = 'failed';
+        $newUrl = 'https://checkout.chapa.co/new-checkout';
+        Http::fakeSequence()
+            ->push($failed)
+            ->push(['status' => 'success', 'data' => ['checkout_url' => $newUrl, 'mode' => 'test']]);
+
+        $this->withSession(['kima_order_access' => $order->id])
+            ->postJson('/payment/chapa/retry', ['order_number' => $order->order_number])
+            ->assertRedirect($newUrl);
+
+        $this->assertSame(2, $order->paymentTransactions()->count());
+        $this->assertSame('failed', $transaction->fresh()->status);
+        $this->assertSame(PaymentStatus::Pending, $order->fresh()->payment_status);
+        $this->assertNotSame($transaction->tx_ref, $order->fresh()->chapa_tx_ref);
+        Mail::assertNothingSent();
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request): bool => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/v1/transaction/initialize'));
     }
 
     /** @return array{0: Order, 1: PaymentTransaction} */

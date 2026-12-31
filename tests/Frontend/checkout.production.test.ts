@@ -139,6 +139,9 @@ beforeEach(() => {
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === '/api/v1/currency') return Promise.resolve(jsonResponse({ currency: JSON.parse(String(init?.body)).currency }));
+        if (url.includes('/availability/configuration')) {
+            return Promise.resolve(jsonResponse({ artist_available: true, unavailable_dates: [] }));
+        }
         if (url === '/api/v1/cart/calculate') {
             return new Promise<Response>((resolve) => {
                 deferredQuotes.push({ body: JSON.parse(String(init?.body)) as Record<string, unknown>, resolve });
@@ -373,6 +376,81 @@ describe('production occasion checkout server quotes', () => {
         expect(postMock.mock.calls[0]![1]).toMatchObject({
             artist_id: 1, artist_service_id: 2, artist_service: 'Personal Greeting & Gift Handover',
         });
+    });
+
+    it('keeps authoritative date and configuration errors inline and in the final review summary', async () => {
+        const { shop, deliveryDate } = selectStandard();
+        shop.state.config = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1, artistServiceId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        const dateMessage = 'This exact configuration is unavailable on the selected date.';
+        const serviceMessage = 'Choose another active artist service.';
+        await mountCheckout();
+        await resolveQuote(jsonResponse({
+            message: 'The selection has errors.',
+            errors: { 'delivery.date': [dateMessage], artist_service: [serviceMessage] },
+        }, false));
+
+        const recipientButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to Recipient'))!;
+        recipientButton.click();
+        await nextTick();
+        const dateInput = host.querySelector<HTMLInputElement>('#delivery-date')!;
+        expect(dateInput.closest('.app-date-field')?.parentElement?.textContent).toContain(dateMessage);
+
+        const reviewButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Review Your Order'))!;
+        reviewButton.click();
+        await nextTick();
+        expect(host.textContent).toContain('One last look');
+        const summary = host.querySelector<HTMLElement>('[data-testid="checkout-review-errors"]')!;
+        expect(summary.textContent).toContain(dateMessage);
+        expect(summary.textContent).toContain(serviceMessage);
+        expect(summary.textContent?.split(dateMessage)).toHaveLength(2);
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(true);
+        expect(postMock).not.toHaveBeenCalled();
+        expect(shop.state.config.artistId).toBe(1);
+    });
+
+    it('rechecks the calendar at submission and stops if a new exact block appears after quoting', async () => {
+        const { shop, deliveryDate } = selectStandard();
+        shop.state.config = completeConfig({
+            servicePackageSlug: 'vip-surprise', artistId: 1, artistServiceId: 1,
+            artistService: 'Live Song Performance', deliveryDate,
+        });
+        sessionStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify(validDraft(deliveryDate)));
+        let blockSelectedDate = false;
+        const implementation = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+            if (blockSelectedDate && String(input).includes('/availability/configuration')) {
+                return Promise.resolve(jsonResponse({ artist_available: true, unavailable_dates: [deliveryDate] }));
+            }
+            return implementation(input, init);
+        });
+        await mountCheckout();
+        await resolveQuote();
+        await reviewValidOrder();
+        const consent = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        consent.checked = true;
+        consent.dispatchEvent(new Event('change'));
+        await nextTick();
+        const payment = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to Payment'))!;
+        expect(payment.disabled).toBe(false);
+
+        blockSelectedDate = true;
+        payment.click();
+        await flush();
+
+        expect(postMock).not.toHaveBeenCalled();
+        expect(host.querySelector('[data-testid="checkout-review-errors"]')?.textContent)
+            .toContain('The selected artist is unavailable on this date.');
+        expect(payment.disabled).toBe(true);
+        expect(shop.state.items.length).toBeGreaterThan(0);
     });
 
     it('blocks submission when a required VIP artist is removed', async () => {

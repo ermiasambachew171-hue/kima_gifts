@@ -91,6 +91,8 @@ CHAPA_WEBHOOK_URL=https://www.your-domain.example/webhooks/chapa
 
 In the Chapa dashboard, register `https://www.your-domain.example/webhooks/chapa` and generate a random secret hash. Put that same hash in `CHAPA_WEBHOOK_SECRET`; it is separate from the Chapa API secret key. The endpoint verifies `chapa-signature` and/or `x-chapa-signature`, then independently re-queries Chapa before changing an order.
 
+The application’s payload contract is explicit: v1 sends a decimal-string `amount`, `currency`, `tx_ref`, customer fields, `customization[title]`/`[description]`, and `meta[payment_reason]`/`[invoices]`; v2 sends an integer minor-unit `amount`, `currency`, a maximum-20-character `merchant_reference`, `customer`, `return_url`, the same customization fields, and order/payment-reason metadata. When retrying an ambiguous v2 initialization, the application reuses the merchant reference as the `Idempotency-Key`. Verification must match the attempt and order amount, currency, reference, and mode; a browser callback or an `initialized`/pending status is not proof of payment. Never log or store card PIN, OTP, or USSD credentials.
+
 Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes. Keep `CHAPA_DEMO_ENABLED=false`: setting it to `true` does not override the simulator's production and credential gates. The local simulator requires `APP_ENV=local`, test mode, blank public/secret keys, and an explicit `CHAPA_DEMO_ENABLED=true`; it must never be used as a production payment fallback.
 
 Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
@@ -136,6 +138,8 @@ ls -l public/storage/showcase
 
 If `public/storage` is a real directory, first run `find public/storage -mindepth 1 -maxdepth 1 -print`. If it is empty, `rmdir public/storage` is safe (it refuses non-empty directories), then run `php artisan storage:link`. If it contains anything, stop and preserve it for inspection rather than deleting or overwriting it. A 403 can also come from Apache symlink/hotlink rules; in that case provide Yegara the exact URL, `namei -l public/storage/showcase`, and the corresponding Apache error-log entry.
 
+**Package-image decision:** this release intentionally adds no standalone Surprise Package image upload or table column. Gift bundles use their product/occasion imagery and service tiers are configurations rather than physical products. A standalone package image would require a separately approved migration, validated upload, serializer/storefront consumer, and tests; its absence is not a broken public-media URL. The media repair covers the existing product, artist, category, occasion, and approved-showcase fields only.
+
 For subsequent releases, run `php artisan migrate --force`. Whenever a release adds or changes Filament resources or role permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`; this synchronizes the versioned role permissions without resetting the admin user. Do not run `AdminUserSeeder` or the demo seeders unless a reset is explicitly intended.
 
 Shield permissions are versioned in `RolePermissionSeeder` and policies. After changing Filament resources, run `php artisan shield:generate --all` in a **non-production** environment, review the resulting permissions, update the versioned seeder, and test each role. Do not run destructive Shield commands in production.
@@ -163,7 +167,7 @@ Complete these checks on staging first:
 - [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
 - [ ] Privacy and Terms open from checkout/registration without clearing entered data, and modal copy matches the standalone legal pages.
 - [ ] Reduced-motion mode disables golden drift/pointer transforms and mobile-navigation motion; the bottom navigation remains usable at narrow widths.
-- [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored.
+- [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored. Exact rules are keyed by artist, date, gift bundle, service tier, and artist service; gift items/options are quote-validated but are not rule identity. Legacy artist-wide blocks and active bookings still apply, while cancelled orders are excluded.
 - [ ] A Chapa **test** payment redirects to Chapa, returns successfully, and is independently verified for reference, amount, currency, and mode.
 - [ ] A fast/pending Chapa return never fulfills the order; authorized tracking retries eventually verify it, while an unauthorized return receives no order session or private redirect.
 - [ ] Repeating checkout or delivering the same webhook does not create another order/payment attempt, decrement stock twice, or duplicate fulfillment history.

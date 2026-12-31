@@ -25,6 +25,7 @@ class CheckoutController extends Controller
         OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
             $request->session()->put('kima_clear_cart', true);
+            $request->session()->put('kima_clear_cart_order', $order->order_number);
 
             return redirect()->route('orders.track', ['order' => $order->order_number])
                 ->with('success', 'This order is already paid. No new payment was started.');
@@ -48,6 +49,9 @@ class CheckoutController extends Controller
         $order = $this->placeOrder($request, $pricing, $paymentGateway);
         OrderAccess::grant($request, $order);
         if ($order->payment_status === PaymentStatus::Paid) {
+            $request->session()->put('kima_clear_cart', true);
+            $request->session()->put('kima_clear_cart_order', $order->order_number);
+
             return response()->json($this->payload($order, null));
         }
 

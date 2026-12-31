@@ -39,6 +39,7 @@ class HandleInertiaRequests extends Middleware
                 'warning' => fn () => $request->session()->get('warning'),
                 'status' => fn () => $request->session()->get('status'),
                 'clear_cart' => fn () => $request->session()->pull('kima_clear_cart', false),
+                'clear_cart_order' => fn () => $request->session()->pull('kima_clear_cart_order'),
             ],
             'errors' => fn () => $request->session()->get('errors')?->getBag('default')->getMessages() ?? (object) [],
             'previewMode' => false,

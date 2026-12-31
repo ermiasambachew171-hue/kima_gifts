@@ -5,7 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\ProductResource\Pages;
 use App\Models\Product;
 use App\Services\MediaUploader;
-use App\Support\Media;
+use App\Filament\Tables\Columns\PublicImageColumn;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -24,7 +24,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
-use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -107,8 +106,8 @@ class ProductResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->columns([
-            ImageColumn::make('gallery')->label('Gift')->square()->imageSize(52)
-                ->getStateUsing(fn (Product $record): ?string => Media::url($record->gallery[0] ?? null)),
+            PublicImageColumn::make('gallery')->label('Gift')->square()->imageSize(52)
+                ->getStateUsing(fn (Product $record): ?string => $record->gallery[0] ?? null),
             TextColumn::make('name')->searchable()->sortable()->description(fn (Product $record): string => $record->sku),
             TextColumn::make('category.name')->sortable()->toggleable(),
             TextColumn::make('price_etb')->money('ETB')->sortable(),

@@ -183,7 +183,7 @@ class OrderPricing
     }
 
     /** @return array<string, mixed> */
-    public function quote(array $data, bool $lock = false): array
+    public function quote(array $data, bool $lock = false, bool $checkArtistAvailability = true): array
     {
         $currency = strtoupper((string) ($data['currency'] ?? 'ETB'));
         if (! in_array($currency, ['ETB', 'USD'], true)) {
@@ -325,7 +325,7 @@ class OrderPricing
             ];
         }
 
-        $artistSelection = $this->resolveArtist($data, $occasion, $servicePackage, $lock);
+        $artistSelection = $this->resolveArtist($data, $occasion, $package, $servicePackage, $lock, $checkArtistAvailability);
         $artist = $artistSelection['artist'] ?? null;
         $packageFee = $this->money($package, $currency);
         $serviceFee = $this->money($servicePackage, $currency);
@@ -355,6 +355,36 @@ class OrderPricing
             'service_delivery_fee' => $serviceDeliveryFee,
             'total' => round($subtotal + $packageFee + $serviceFee + $artistFee + $deliveryFee, 2),
             'procurement_cost' => round($procurementCost, 2),
+        ];
+    }
+
+    /**
+     * Validate the complete selection once, then resolve all future dates that
+     * are blocked for that same bundle, tier, and offered artist service.
+     * Gift items/options are validated by the quote but are not rule identity.
+     *
+     * @return array{artist_available: bool, configuration: array<string, int>, unavailable_dates: list<string>}
+     */
+    public function availabilityCalendar(array $data): array
+    {
+        // The reference date only satisfies quote validation. Availability is
+        // evaluated below for every future blocked date, not just this date.
+        $quote = $this->quote($data, false, false);
+        $artist = $quote['artist'];
+        if (! $artist) {
+            throw ValidationException::withMessages(['artist_id' => 'Choose an artist for the selected VIP or VVIP service tier.']);
+        }
+        $configuration = [
+            'surprise_package_id' => (int) $quote['package']->id,
+            'service_package_id' => (int) $quote['service_package']->id,
+            'artist_service_id' => (int) $quote['artist_service']->id,
+        ];
+        $from = $data['from'] ?? $data['delivery']['date'];
+
+        return [
+            'artist_available' => (bool) $artist->is_available,
+            'configuration' => $configuration,
+            'unavailable_dates' => $artist->unavailableDatesForConfiguration($configuration, $from),
         ];
     }
 
@@ -421,7 +451,14 @@ class OrderPricing
     }
 
     /** @return array{artist: Artist, service: \App\Models\ArtistService, offer: ArtistServiceOffer}|null */
-    private function resolveArtist(array $data, Occasion $occasion, SurprisePackage $tier, bool $lock): ?array
+    private function resolveArtist(
+        array $data,
+        Occasion $occasion,
+        SurprisePackage $package,
+        SurprisePackage $tier,
+        bool $lock,
+        bool $checkAvailability,
+    ): ?array
     {
         $requiresArtist = $tier->requiresArtist();
         $artistId = $data['artist_id'] ?? null;
@@ -448,7 +485,7 @@ class OrderPricing
             || Carbon::instance($parsed)->lessThanOrEqualTo(now()->startOfDay())) {
             throw ValidationException::withMessages(['delivery.date' => 'Choose a valid future delivery date for the artist.']);
         }
-        if (! $artist->isAvailableOn($date)) {
+        if ($checkAvailability && ! $artist->isAvailableOn($date)) {
             throw ValidationException::withMessages(['artist_id' => 'This artist is unavailable on the selected date.']);
         }
 
@@ -502,6 +539,16 @@ class OrderPricing
 
         if (! $offer || ! $offer->service) {
             throw ValidationException::withMessages(['artist_service' => 'Choose an active service offered by this artist; the ID and name must match when both are supplied.']);
+        }
+
+        if ($checkAvailability && $artist->hasConfigurationUnavailabilityOn($date, [
+            'surprise_package_id' => (int) $package->id,
+            'service_package_id' => (int) $tier->id,
+            'artist_service_id' => (int) $offer->service->id,
+        ])) {
+            throw ValidationException::withMessages([
+                'delivery.date' => 'This artist is unavailable for the selected gift bundle, service tier, and artist service on this date. Choose another date or configuration.',
+            ]);
         }
 
         return ['artist' => $artist, 'service' => $offer->service, 'offer' => $offer];

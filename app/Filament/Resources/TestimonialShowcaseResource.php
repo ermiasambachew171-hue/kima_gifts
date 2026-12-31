@@ -5,7 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\TestimonialShowcaseResource\Pages;
 use App\Models\TestimonialShowcase;
 use App\Services\MediaUploader;
-use App\Support\Media;
+use App\Filament\Tables\Columns\PublicImageColumn;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -19,7 +19,6 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
-use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
@@ -71,8 +70,8 @@ class TestimonialShowcaseResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->columns([
-            ImageColumn::make('media_path')->square()->imageSize(52)
-                ->getStateUsing(fn (TestimonialShowcase $record): ?string => $record->media_type === 'photo' ? Media::url($record->media_path) : null)
+            PublicImageColumn::make('media_path')->square()->imageSize(52)
+                ->getStateUsing(fn (TestimonialShowcase $record): ?string => $record->media_type === 'photo' ? $record->media_path : null)
                 ->defaultImageUrl(asset('images/ethiopian-artist.jpg')),
             TextColumn::make('title')->searchable()->sortable()->description(fn (TestimonialShowcase $record): string => $record->customer_name),
             TextColumn::make('surprise_tier')->badge()->formatStateUsing(fn ($state): string => strtoupper(is_object($state) ? $state->value : $state)),

@@ -161,14 +161,26 @@ class ChapaService
         if ($transaction->status === 'paid'
             && $transaction->order->payment_status === PaymentStatus::Paid
             && in_array($event, [null, '', 'charge.success', 'payment.success'], true)) {
+            // A previous transport failure must not permanently suppress the
+            // receipt; the persisted sent marker makes this replay safe.
+            app(CustomerMailer::class)->paymentConfirmed($transaction->order);
+
             return $transaction->order;
         }
 
         $data = $this->verify($transaction);
         $result = $this->recordVerification($transaction->id, $data, $event);
 
-        if ($result['history'] instanceof OrderStatusHistory) {
-            app(CustomerMailer::class)->statusUpdated($result['order'], $result['history']);
+        $mailer = app(CustomerMailer::class);
+        if ($result['order']->payment_status === PaymentStatus::Paid) {
+            $mailer->paymentConfirmed($result['order']);
+        }
+        if ($result['history'] instanceof OrderStatusHistory
+            && $result['history']->status !== OrderStatus::PaymentConfirmed
+            && filled($result['history']->public_note)) {
+            // Inventory-review and other customer-facing notes remain separate
+            // from the receipt; internal-only failure/refund audits are not mailed.
+            $mailer->statusUpdated($result['order'], $result['history']);
         }
 
         return $result['order'];
@@ -268,7 +280,7 @@ class ChapaService
                                 "Chapa reference: {$reference}",
                             );
                         } catch (InventoryException $exception) {
-                            $order->histories()->create([
+                            $history = $order->histories()->create([
                                 'status' => $order->status,
                                 'public_note' => 'Payment was verified. Our team is confirming gift availability before preparation.',
                                 'internal_note' => 'Inventory review required: '.$exception->getMessage()." Chapa reference: {$reference}",
@@ -559,6 +571,12 @@ class ChapaService
             && hash_equals($version, $this->transactionVersion($transaction));
     }
 
+    private function paymentDescription(Order $order): string
+    {
+        return "Payment of {$order->currency} ".number_format((float) $order->total_amount, 2)
+            ." for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle');
+    }
+
     /** @return array<string, mixed> */
     private function v1InitializationPayload(Order $order, string $txRef): array
     {
@@ -573,8 +591,8 @@ class ChapaService
             'callback_url' => config('services.chapa.callback_url') ?: route('payment.chapa.callback'),
             'return_url' => config('services.chapa.return_url') ?: route('payment.chapa.return'),
             'customization' => [
-                'title' => 'Kima Gifts',
-                'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
+                'title' => "Kima Gifts · {$order->order_number}",
+                'description' => $this->paymentDescription($order),
             ],
             'meta' => [
                 'hide_receipt' => false,
@@ -618,8 +636,8 @@ class ChapaService
             'customer' => $customer,
             'return_url' => $returnUrl,
             'customization' => [
-                'title' => 'Kima Gifts',
-                'description' => "Payment for order {$order->order_number} · ".($order->occasion?->name ?? 'Occasion bundle'),
+                'title' => "Kima Gifts · {$order->order_number}",
+                'description' => $this->paymentDescription($order),
             ],
             'meta' => [
                 'order_id' => $order->order_number,
@@ -762,6 +780,7 @@ class ChapaService
         [$bundleDelivery, $serviceDelivery] = StorefrontData::deliverySnapshot($order);
         $invoices[] = ['key' => 'Gift bundle delivery', 'value' => number_format($bundleDelivery, 2)];
         $invoices[] = ['key' => 'Service tier delivery / equipment', 'value' => number_format($serviceDelivery, 2)];
+        $invoices[] = ['key' => "Total ({$order->currency})", 'value' => number_format((float) $order->total_amount, 2)];
 
         return $invoices;
     }
