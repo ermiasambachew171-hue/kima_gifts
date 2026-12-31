@@ -80,4 +80,6 @@ Route::middleware('auth')->group(function () {
     Route::post('/dashboard/recipients', [CustomerDashboardController::class, 'storeRecipient'])->name('recipients.store');
     Route::delete('/dashboard/recipients/{recipient}', [CustomerDashboardController::class, 'destroyRecipient'])->name('recipients.destroy');
     Route::put('/dashboard/profile', [CustomerDashboardController::class, 'updateProfile'])->name('profile.update');
+    Route::put('/dashboard/password', [CustomerDashboardController::class, 'updatePassword'])
+        ->middleware('throttle:6,1')->name('dashboard.password.update');
 });

@@ -12,7 +12,7 @@ import {
 } from '@/Data/demoTranslations';
 import type {
     Artist, ArtistServiceOffer, Category, ContentTranslation, Currency, Locale, Moment, Occasion, Product, ProofMedia,
-    SurprisePackage, TranslatableContent,
+    SurprisePackage, TranslatableContent, SiteConfigurationInput,
 } from '@/Types';
 
 interface StorefrontCatalog {
@@ -30,6 +30,7 @@ interface PageProps {
     auth?: { user?: { id: number; name: string; email: string; phone?: string | null; country?: string | null } | null };
     paymentMode?: 'chapa' | 'demo';
     recaptcha?: { siteKey?: string | null };
+    siteConfiguration?: SiteConfigurationInput;
     demoOrder?: {
         id: number; orderNumber: string; paymentStatus: string; statusLabel: string; currency: 'ETB' | 'USD';
         occasion?: { name: string; translations?: { am?: { name?: string } } } | null;

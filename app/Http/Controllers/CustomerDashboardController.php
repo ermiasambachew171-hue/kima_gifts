@@ -8,6 +8,9 @@ use App\Rules\ValidPhoneNumber;
 use App\Support\StorefrontData;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -104,5 +107,26 @@ class CustomerDashboardController extends Controller
         $user->update($data);
 
         return back()->with('success', 'Profile updated.');
+    }
+
+    public function updatePassword(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'current_password' => ['required', 'string', 'current_password'],
+            'password' => ['required', 'string', 'min:8', 'confirmed', 'different:current_password'],
+        ]);
+
+        $user = $request->user();
+        $user->forceFill([
+            'password' => Hash::make($data['password']),
+            'remember_token' => Str::random(60),
+        ])->save();
+
+        // AuthenticateSession compares the password hash on subsequent requests,
+        // so other web sessions are invalidated while this one stays active.
+        Auth::logoutOtherDevices($data['password']);
+        $request->session()->regenerate();
+
+        return back()->with('success', 'Password updated. Other devices have been signed out.');
     }
 }

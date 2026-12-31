@@ -59,6 +59,10 @@ The simulator returns 404 unless every condition holds. It is unavailable in pro
 
 Reusable wrappers use the installed Multiselect, DatePicker, and international phone libraries. Server-side validation still applies, including international phone rules, explicit gift options, aggregate stock across locked gifts and extras, occasion eligibility, and current database prices. Legal links open the same copy used by `/privacy` and `/terms` in a modal without clearing the current form. The Contact form posts to a throttled Laravel endpoint and sends through the configured mailer to `MAIL_TO_ADDRESS`, with the customer as reply-to; static preview clearly reports that delivery is unavailable.
 
+## Customer email and account security
+
+Production customer mail uses the configured SMTP transport for welcome, order-received, payment-receipt, order-status, and password-reset messages. `MAIL_TO_ADDRESS` is only the Contact-form inbox, not a global recipient override. See `DEPLOYMENT_YEGARA.md` for plain SMTP values, implicit TLS on port 465, STARTTLS on port 587, and the required config-cache rebuild. The customer dashboard provides logout and a current-password-verified change-password form; password changes rotate the remember token and invalidate other web sessions.
+
 ## Demo administration
 
 The local seeder creates `admin@kimagifts.com` with the role `super_admin`. Set `ADMIN_EMAIL`, `ADMIN_NAME`, and a strong `ADMIN_PASSWORD` in `.env` **before** running the seeder. The fallback password is for local evaluation only and is rejected in production.

@@ -9,6 +9,7 @@ use App\Filament\Widgets\RevenueByCountryChart;
 use App\Filament\Widgets\RevenueByPackageChart;
 use App\Filament\Widgets\RevenueTrendChart;
 use App\Filament\Widgets\StatsOverview;
+use App\Models\SiteConfiguration;
 use BezhanSalleh\FilamentShield\FilamentShieldPlugin;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -37,8 +38,10 @@ class AdminPanelProvider extends PanelProvider
             ->path('admin')
             ->login()
             ->passwordReset()
-            ->brandName('Kima Gifts · Operations')
-            ->favicon(asset('favicon.svg'))
+            ->brandName(fn (): string => SiteConfiguration::shared()['adminTitle'] ?: 'Kima Gifts · Operations')
+            ->brandLogo(fn (): ?string => SiteConfiguration::shared()['appIcon'])
+            ->brandLogoHeight('2.5rem')
+            ->favicon(fn (): string => SiteConfiguration::shared()['appIcon'] ?: asset('favicon.svg'))
             ->colors([
                 'primary' => Color::hex('#0d3b2e'),
                 'warning' => Color::hex('#d4af37'),

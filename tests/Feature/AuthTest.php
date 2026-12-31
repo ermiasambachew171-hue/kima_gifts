@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Mail\WelcomeToKima;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use RuntimeException;
@@ -81,5 +82,72 @@ class AuthTest extends TestCase
 
         $this->assertDatabaseCount('users', 0);
         $this->assertGuest();
+    }
+
+    public function test_logout_invalidates_the_customer_session(): void
+    {
+        $user = User::factory()->create(['is_active' => true]);
+
+        $this->actingAs($user)->post('/logout')->assertRedirect(route('home'));
+
+        $this->assertGuest();
+        $this->get('/dashboard')->assertRedirect(route('login'));
+    }
+
+    public function test_customer_can_change_password_without_losing_the_current_session(): void
+    {
+        $user = User::factory()->create([
+            'is_active' => true,
+            'password' => Hash::make('old-password'),
+            'remember_token' => 'old-remember-token',
+        ]);
+
+        $this->actingAs($user)->from('/dashboard')->put('/dashboard/password', [
+            'current_password' => 'old-password',
+            'password' => 'new-thoughtful-pass',
+            'password_confirmation' => 'new-thoughtful-pass',
+        ])->assertRedirect('/dashboard')->assertSessionHas(
+            'success',
+            'Password updated. Other devices have been signed out.',
+        );
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertTrue(Hash::check('new-thoughtful-pass', $user->fresh()->password));
+        $this->assertFalse(Hash::check('old-password', $user->fresh()->password));
+        $this->assertNotSame('old-remember-token', $user->fresh()->remember_token);
+        $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_password_change_rejects_an_incorrect_current_password(): void
+    {
+        $user = User::factory()->create([
+            'is_active' => true,
+            'password' => Hash::make('old-password'),
+        ]);
+
+        $this->actingAs($user)->from('/dashboard')->put('/dashboard/password', [
+            'current_password' => 'wrong-password',
+            'password' => 'new-thoughtful-pass',
+            'password_confirmation' => 'new-thoughtful-pass',
+        ])->assertRedirect('/dashboard')->assertSessionHasErrors('current_password');
+
+        $this->assertAuthenticatedAs($user);
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
+    }
+
+    public function test_password_change_rejects_reusing_the_current_password(): void
+    {
+        $user = User::factory()->create([
+            'is_active' => true,
+            'password' => Hash::make('old-password'),
+        ]);
+
+        $this->actingAs($user)->from('/dashboard')->put('/dashboard/password', [
+            'current_password' => 'old-password',
+            'password' => 'old-password',
+            'password_confirmation' => 'old-password',
+        ])->assertRedirect('/dashboard')->assertSessionHasErrors('password');
+
+        $this->assertTrue(Hash::check('old-password', $user->fresh()->password));
     }
 }

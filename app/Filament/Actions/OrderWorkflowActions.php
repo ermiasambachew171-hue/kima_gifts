@@ -40,7 +40,9 @@ class OrderWorkflowActions
                     ->default(fn (Order $record): ?string => $record->status->next()?->publicNote())
                     ->required()->rows(3),
                 Textarea::make('internal_note')->rows(3),
-                Toggle::make('notify_customer')->label('Email the customer')->default(false),
+                Toggle::make('notify_customer')->label('Email the customer')
+                    ->default(fn (Order $record): bool => $record->status->next() === OrderStatus::OrderAccepted)
+                    ->helperText('Order acceptance is emailed by default. You can turn this off for any transition.'),
             ])
             ->action(function (Order $record, array $data): void {
                 abort_unless(auth()->user()?->can('advance_order_stage') ?? false, 403);

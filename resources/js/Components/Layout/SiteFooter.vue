@@ -1,14 +1,40 @@
 <script setup lang="ts">
+import { computed, ref, type Component } from 'vue';
+import {
+    PhFacebookLogo, PhGlobe, PhInstagramLogo, PhLinkedinLogo, PhTiktokLogo,
+    PhTwitterLogo, PhWhatsappLogo, PhYoutubeLogo,
+} from '@phosphor-icons/vue';
 import IconLabel from '@/Components/UI/IconLabel.vue';
-import { t } from '@/Lib/i18n';
-import { ref } from 'vue';
-import { PhFacebookLogo, PhInstagramLogo, PhTiktokLogo } from '@phosphor-icons/vue';
 import AppLink from '@/Components/UI/AppLink.vue';
 import LegalLink from '@/Components/UI/LegalLink.vue';
 import GoldenAmbiance from '@/Components/UI/GoldenAmbiance.vue';
+import { t } from '@/Lib/i18n';
+import { phoneHref, siteConfiguration } from '@/Lib/siteConfiguration';
+import type { SiteSocialLink } from '@/Types';
+
 const email = ref('');
 const subscribed = ref(false);
-function subscribe() { if (email.value.includes('@')) subscribed.value = true; }
+const configuration = computed(() => siteConfiguration());
+const contact = computed(() => configuration.value.contact);
+const phoneLink = computed(() => phoneHref(contact.value.phone));
+const emailLink = computed(() => contact.value.email ? `mailto:${contact.value.email}` : null);
+const brandInitial = computed(() => configuration.value.appTitle.trim().charAt(0).toUpperCase() || 'K');
+const socialIcons: Record<string, Component> = {
+    instagram: PhInstagramLogo,
+    facebook: PhFacebookLogo,
+    tiktok: PhTiktokLogo,
+    x: PhTwitterLogo,
+    twitter: PhTwitterLogo,
+    linkedin: PhLinkedinLogo,
+    whatsapp: PhWhatsappLogo,
+    youtube: PhYoutubeLogo,
+};
+type FooterSocialLink = SiteSocialLink & { icon: Component };
+const socialLinks = computed<FooterSocialLink[]>(() => configuration.value.socialLinks.map((link) => ({
+    ...link,
+    icon: socialIcons[link.platform] ?? PhGlobe,
+})));
+function subscribe(): void { if (email.value.includes('@')) subscribed.value = true; }
 </script>
 
 <template>
@@ -22,11 +48,32 @@ function subscribe() { if (email.value.includes('@')) subscribed.value = true; }
             </div>
         </div>
         <div class="site-container grid gap-10 py-12 sm:grid-cols-2 lg:grid-cols-4 lg:py-16">
-            <div><AppLink href="/" class="font-display text-3xl tracking-widest text-gold">KIMA</AppLink><p class="mt-4 max-w-xs text-sm leading-7 text-ivory/60">{{ t("Send love. Create memories. Thoughtful gifts and personal surprises that bring you closer, wherever you are.") }}</p><div class="mt-5 flex gap-3"><a href="https://instagram.com" target="_blank" rel="noopener noreferrer" class="footer-social" aria-label="Instagram"><PhInstagramLogo :size="18" weight="fill" aria-hidden="true" /></a><a href="https://facebook.com" target="_blank" rel="noopener noreferrer" class="footer-social" aria-label="Facebook"><PhFacebookLogo :size="18" weight="fill" aria-hidden="true" /></a><a href="https://tiktok.com" target="_blank" rel="noopener noreferrer" class="footer-social" aria-label="TikTok"><PhTiktokLogo :size="18" weight="fill" aria-hidden="true" /></a></div></div>
+            <div>
+                <AppLink href="/" class="inline-flex items-center gap-3 font-display text-3xl tracking-widest text-gold" :aria-label="`${configuration.appTitle} — ${t('Home')}`">
+                    <span class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-gold/50 bg-gold/5 text-xl italic">
+                        <img v-if="configuration.appIcon" :src="configuration.appIcon" alt="" aria-hidden="true" class="h-full w-full object-cover" />
+                        <span v-else>{{ brandInitial }}</span>
+                    </span>
+                    <span>{{ configuration.appTitle }}</span>
+                </AppLink>
+                <p class="mt-4 max-w-xs text-sm leading-7 text-ivory/60">{{ configuration.appSlogan }}<br />{{ configuration.appSubtitle }}</p>
+                <div v-if="socialLinks.length" class="mt-5 flex flex-wrap gap-3" aria-label="Social media accounts">
+                    <a v-for="link in socialLinks" :key="`${link.platform}-${link.url}`" :href="link.url" target="_blank" rel="noopener noreferrer" class="footer-social" :aria-label="link.label">
+                        <component :is="link.icon" :size="18" weight="fill" aria-hidden="true" />
+                    </a>
+                </div>
+            </div>
             <div><h3 class="footer-title">{{ t("Shop") }}</h3><AppLink href="/products" class="footer-link">{{ t("All Gifts") }}</AppLink><AppLink href="/#occasions" class="footer-link">{{ t("Occasion Collections") }}</AppLink><AppLink href="/products?category=flowers-bouquets" class="footer-link">{{ t("Flowers & Bouquets") }}</AppLink><AppLink href="/products?category=cakes-bakery" class="footer-link">{{ t("Cakes & Bakery") }}</AppLink></div>
             <div><h3 class="footer-title">Kima</h3><AppLink href="/artists" class="footer-link">{{ t("Our Artists") }}</AppLink><AppLink href="/moments" class="footer-link">{{ t("Captured Moments") }}</AppLink><AppLink href="/about" class="footer-link">{{ t("Our Story") }}</AppLink><AppLink href="/contact" class="footer-link">{{ t("Contact Us") }}</AppLink></div>
-            <div><h3 class="footer-title">{{ t("We’re here to help") }}</h3><a href="tel:+251911234567" class="footer-link">+251 911 234 567</a><a href="mailto:hello@kimagifts.com" class="footer-link">hello@kimagifts.com</a><p class="mt-3 text-sm leading-6 text-ivory/60">{{ t("Bole, Addis Ababa") }}<br />{{ t("Mon–Sat, 8:00–18:00 EAT") }}</p><AppLink href="/track-order" class="mt-4 inline-flex text-sm font-semibold text-gold underline underline-offset-4"><IconLabel :text='t("Track an order →")' icon="arrow-right" /></AppLink></div>
+            <div>
+                <h3 class="footer-title">{{ t("We’re here to help") }}</h3>
+                <a v-if="phoneLink" :href="phoneLink" class="footer-link">{{ contact.phone }}</a>
+                <a v-if="emailLink" :href="emailLink" class="footer-link">{{ contact.email }}</a>
+                <p v-if="contact.address" class="mt-3 whitespace-pre-line text-sm leading-6 text-ivory/60">{{ contact.address }}</p>
+                <p v-if="contact.workingHours" class="mt-1 text-sm leading-6 text-ivory/60">{{ contact.workingHours }}</p>
+                <AppLink href="/track-order" class="mt-4 inline-flex text-sm font-semibold text-gold underline underline-offset-4"><IconLabel :text='t("Track an order →")' icon="arrow-right" /></AppLink>
+            </div>
         </div>
-        <div class="border-t border-white/10"><div class="site-container flex flex-col gap-3 py-6 text-xs text-ivory/45 sm:flex-row sm:items-center sm:justify-between"><p>© {{ new Date().getFullYear() }} Kima Gifts. {{ t('Made with love in Addis Ababa.') }}</p><div class="flex gap-5"><LegalLink document="privacy" class="transition hover:text-gold">{{ t("Privacy") }}</LegalLink><LegalLink document="terms" class="transition hover:text-gold">{{ t("Terms") }}</LegalLink><AppLink href="/admin" class="transition hover:text-gold">{{ t("Admin") }}</AppLink></div></div></div>
+        <div class="border-t border-white/10"><div class="site-container flex flex-col gap-3 py-6 text-xs text-ivory/45 sm:flex-row sm:items-center sm:justify-between"><p>© {{ new Date().getFullYear() }} {{ configuration.appTitle }}. {{ t('Made with love in Addis Ababa.') }}</p><div class="flex gap-5"><LegalLink document="privacy" class="transition hover:text-gold">{{ t("Privacy") }}</LegalLink><LegalLink document="terms" class="transition hover:text-gold">{{ t("Terms") }}</LegalLink><AppLink href="/admin" class="transition hover:text-gold">{{ t("Admin") }}</AppLink></div></div></div>
     </footer>
 </template>

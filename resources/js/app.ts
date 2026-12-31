@@ -15,11 +15,17 @@ import { createApp, h, type DefineComponent } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { setPageProps, withPageProps } from '@/Lib/page';
 import { initializeLocale } from '@/Stores/useLocale';
+import { pageProps } from '@/Lib/data';
 
 const pages = import.meta.glob<{ default: DefineComponent }>('./Pages/**/*.vue');
 
 createInertiaApp({
-    title: (title) => title ? `${title} · Kima Gifts` : 'Kima Gifts — Send Love. Create Memories.',
+    title: (title) => {
+        const configuration = pageProps().siteConfiguration;
+        const appTitle = configuration?.appTitle || 'Kima Gifts';
+        const slogan = configuration?.appSlogan || 'Send Love. Create Memories.';
+        return title ? `${title} · ${appTitle}` : `${appTitle} — ${slogan}`;
+    },
     resolve: async (name) => {
         const loadPage = pages[`./Pages/${name}.vue`];
         if (!loadPage) throw new Error(`Page not found: ${name}`);
