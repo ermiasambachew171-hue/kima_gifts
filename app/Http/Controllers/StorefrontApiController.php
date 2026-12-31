@@ -31,26 +31,29 @@ class StorefrontApiController extends Controller
         ]);
     }
 
+    public function configurationAvailability(Request $request, Artist $artist, OrderPricing $pricing): JsonResponse
+    {
+        $data = $this->validateConfiguration($request, [
+            'from' => ['required', 'date_format:Y-m-d', 'after:today'],
+        ]);
+        if ((int) ($data['artist_id'] ?? 0) !== (int) $artist->id) {
+            throw ValidationException::withMessages(['artist_id' => 'The artist in the URL must match the exact selected configuration.']);
+        }
+
+        // Use a valid reference date for full quote validation. The calendar
+        // itself contains every future block, not only this reference date.
+        $data['delivery']['date'] = $data['from'];
+        $calendar = $pricing->availabilityCalendar($data);
+
+        return response()->json(array_merge([
+            'artist_id' => $artist->id,
+            'from' => $data['from'],
+        ], $calendar));
+    }
+
     public function calculate(Request $request, OrderPricing $pricing): JsonResponse
     {
-        $this->rejectLegacyFields($request);
-        $data = $request->validate([
-            'currency' => ['required', 'in:ETB,USD'],
-            'items' => ['nullable', 'array', 'max:50'],
-            'items.*.product_id' => ['required', 'integer'],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
-            'items.*.options' => ['nullable', 'array'],
-            'checkout_mode' => ['required', 'in:occasion_bundle'],
-            'package_slug' => ['required', 'string', 'max:190'],
-            'service_package_slug' => ['required', 'string', 'max:190'],
-            'occasion_slug' => ['required', 'string', 'max:190'],
-            'artist_id' => ['nullable', 'integer'],
-            'artist_service_id' => ['nullable', 'integer'],
-            // Blank IDs/names use the selected tier's active default when offered.
-            'artist_service' => ['nullable', 'string', 'max:190'],
-            'delivery' => ['required_with:artist_id', 'nullable', 'array'],
-            'delivery.date' => ['required_with:artist_id', 'nullable', 'date_format:Y-m-d', 'after:today'],
-        ]);
+        $data = $this->validateConfiguration($request);
         $quote = $pricing->quote($data);
 
         return response()->json([
@@ -87,6 +90,30 @@ class StorefrontApiController extends Controller
             'service_delivery_fee' => $quote['service_delivery_fee'],
             'total' => $quote['total'],
         ]);
+    }
+
+    /** @param array<string, mixed> $additionalRules */
+    private function validateConfiguration(Request $request, array $additionalRules = []): array
+    {
+        $this->rejectLegacyFields($request);
+
+        return $request->validate(array_merge([
+            'currency' => ['required', 'in:ETB,USD'],
+            'items' => ['nullable', 'array', 'max:50'],
+            'items.*.product_id' => ['required', 'integer'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
+            'items.*.options' => ['nullable', 'array'],
+            'checkout_mode' => ['required', 'in:occasion_bundle'],
+            'package_slug' => ['required', 'string', 'max:190'],
+            'service_package_slug' => ['required', 'string', 'max:190'],
+            'occasion_slug' => ['required', 'string', 'max:190'],
+            'artist_id' => ['nullable', 'integer'],
+            'artist_service_id' => ['nullable', 'integer'],
+            // Blank IDs/names use the selected tier's active default when offered.
+            'artist_service' => ['nullable', 'string', 'max:190'],
+            'delivery' => ['required_with:artist_id', 'nullable', 'array'],
+            'delivery.date' => ['required_with:artist_id', 'nullable', 'date_format:Y-m-d', 'after:today'],
+        ], $additionalRules));
     }
 
     private function rejectLegacyFields(Request $request): void

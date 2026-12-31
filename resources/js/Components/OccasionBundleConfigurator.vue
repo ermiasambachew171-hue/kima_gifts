@@ -16,6 +16,7 @@ import { formatMoney, productPrice, selectedOptionsPrice } from '@/Lib/pricing';
 import { normalizePresetOptions } from '@/Lib/options';
 import { occasionExtrasError, selectionConfigurationError, tierRequiresArtist } from '@/Lib/selection';
 import { useShop } from '@/Stores/useShop';
+import { useArtistAvailability } from '@/Composables/useArtistAvailability';
 
 const props = defineProps<{
     occasion: Occasion;
@@ -421,17 +422,48 @@ const quoteBody = computed(() => ({
     artist_service: selectedServiceOffer.value?.name ?? state.config.artistService,
     delivery: { date: state.config.deliveryDate },
 }));
+const availabilityEnabled = computed(() => !previewMode && tierRequiresArtist(selectedTier.value)
+    && !!selectedArtist.value && !!selectedServiceOffer.value && !!selectedBundle.value
+    && state.config.occasionSlug === props.occasion.slug);
+const {
+    unavailableDates: disabledArtistDates, errors: availabilityErrors,
+    error: availabilityError, loading: availabilityLoading, refresh: refreshAvailability,
+} = useArtistAvailability(
+    quoteBody,
+    availabilityEnabled,
+    computed(() => selectedArtist.value?.unavailableDates),
+);
 const quoteKey = computed(() => JSON.stringify(quoteBody.value));
 const serverQuote = ref<CartTotals | null>(null);
 const quotedKey = ref('');
 const quoting = ref(false);
 const quoteError = ref('');
+const quoteErrors = ref<Record<string, string[]>>({});
+const visibleErrors = computed(() => [...new Set([
+    selectionError.value,
+    ...Object.values(availabilityErrors.value).flat(),
+    ...Object.values(quoteErrors.value).flat(),
+    quoteError.value,
+].filter((message): message is string => !!message))]);
+const dateError = computed(() => {
+    const messages = [
+        ...(quoteErrors.value['delivery.date'] ?? []),
+        ...(quoteErrors.value.artist_id ?? []).filter((message) => message.toLowerCase().includes('unavailable')),
+        ...(availabilityErrors.value['delivery.date'] ?? []),
+        ...(availabilityErrors.value.availability ?? []),
+    ];
+    if (selectedArtist.value && state.config.deliveryDate && disabledArtistDates.value.includes(state.config.deliveryDate)) {
+        messages.unshift(t('{artist} is unavailable for this exact configuration on the selected date. Choose another date.', { artist: selectedArtist.value.name }));
+    }
+    return messages.length ? messages.map((message) => serverMessage(message)).join(' ') : undefined;
+});
 let quoteTimer: number | undefined;
 let quoteVersion = 0;
 const quoteCurrent = computed(() => !!serverQuote.value && quotedKey.value === quoteKey.value
     && serverQuote.value.currency === state.currency && !selectionError.value);
 const displayQuote = computed(() => quoteCurrent.value ? serverQuote.value! : clientQuote.value);
-const canContinue = computed(() => !!selectedBundle.value && !!selectedTier.value && !selectionError.value && !quoting.value
+const canContinue = computed(() => !!selectedBundle.value && !!selectedTier.value && !selectionError.value
+    && !availabilityError.value && !availabilityLoading.value && !quoting.value
     && (previewMode || quoteCurrent.value));
 
 function xsrfToken(): string {
@@ -439,7 +471,7 @@ function xsrfToken(): string {
     return cookie ? decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)) : '';
 }
 function errorMessage(result: { message?: string; errors?: Record<string, string[]> }): string {
-    return result.message ?? Object.values(result.errors ?? {})[0]?.[0] ?? t('The exact total could not be calculated.');
+    return Object.values(result.errors ?? {}).flat()[0] ?? result.message ?? t('The exact total could not be calculated.');
 }
 async function refreshQuote(): Promise<boolean> {
     const version = ++quoteVersion;
@@ -447,6 +479,7 @@ async function refreshQuote(): Promise<boolean> {
     serverQuote.value = null;
     quotedKey.value = '';
     quoteError.value = '';
+    quoteErrors.value = {};
     if (selectionError.value || !selectedBundle.value || !selectedTier.value) return false;
     if (previewMode) return true;
     quoting.value = true;
@@ -462,7 +495,11 @@ async function refreshQuote(): Promise<boolean> {
             message?: string; errors?: Record<string, string[]>;
         };
         if (version !== quoteVersion) return false;
-        if (!response.ok) throw new Error(errorMessage(result));
+        if (!response.ok) {
+            quoteErrors.value = result.errors ?? {};
+            quoteError.value = errorMessage(result);
+            return false;
+        }
         serverQuote.value = {
             currency: result.currency,
             subtotal: Number(result.subtotal),
@@ -477,7 +514,10 @@ async function refreshQuote(): Promise<boolean> {
         quotedKey.value = key;
         return true;
     } catch (exception) {
-        if (version === quoteVersion) quoteError.value = exception instanceof Error ? exception.message : t('The exact total could not be calculated.');
+        if (version === quoteVersion) {
+            quoteError.value = exception instanceof Error ? exception.message : t('The exact total could not be calculated.');
+            quoteErrors.value = { quote: [quoteError.value] };
+        }
         return false;
     } finally {
         if (version === quoteVersion) quoting.value = false;
@@ -488,6 +528,7 @@ function scheduleQuote(): void {
     serverQuote.value = null;
     quotedKey.value = '';
     quoteError.value = '';
+    quoteErrors.value = {};
     quoteTimer = window.setTimeout(() => void refreshQuote(), 250);
 }
 watch(quoteKey, scheduleQuote, { immediate: true });
@@ -509,8 +550,9 @@ onMounted(() => {
 
 async function continueToCheckout(): Promise<void> {
     if (selectionError.value || !selectedBundle.value || !selectedTier.value) return;
+    if (!previewMode && availabilityEnabled.value && !await refreshAvailability()) return;
     if (!previewMode && !quoteCurrent.value && !await refreshQuote()) return;
-    if (!previewMode && !quoteCurrent.value) return;
+    if (!canContinue.value || availabilityError.value || (!previewMode && !quoteCurrent.value)) return;
     emit('checkout');
 }
 </script>
@@ -661,8 +703,8 @@ async function continueToCheckout(): Promise<void> {
                     </fieldset>
 
                     <div v-if="selectedArtist" class="mt-6 grid items-start gap-4 lg:grid-cols-2">
-                        <FormField :label="t('Delivery / appearance date')" :error="selectionError && !state.config.deliveryDate ? selectionError : undefined" for="delivery-date">
-                            <AppDatePicker id="delivery-date" :model-value="state.config.deliveryDate" :min-date="minDate" :disabled-dates="selectedArtist.unavailableDates ?? []" :placeholder="t('Choose a date')" @update:model-value="state.config.deliveryDate = ($event as string | null)" />
+                        <FormField :label="t('Delivery / appearance date')" :error="dateError ?? (selectionError && !state.config.deliveryDate ? selectionError : undefined)" for="delivery-date">
+                            <AppDatePicker id="delivery-date" :model-value="state.config.deliveryDate" :min-date="minDate" :disabled-dates="disabledArtistDates" :placeholder="t('Choose a date')" @update:model-value="state.config.deliveryDate = ($event as string | null)" />
                         </FormField>
                         <div class="rounded-2xl bg-emerald-deep p-4 text-ivory" aria-live="polite"><p class="text-[10px] font-bold uppercase tracking-widest text-gold">{{ t('Selected artist service') }}</p><p class="mt-1 text-sm font-bold">{{ selectedServiceOffer ? artistServiceLabel(selectedArtist, selectedServiceOffer.name) : t('Service required') }}</p><p class="mt-2 font-display text-2xl text-gold">{{ selectedServiceOffer ? money(servicePrice(selectedServiceOffer)) : money(0) }}</p></div>
                     </div>
@@ -674,7 +716,10 @@ async function continueToCheckout(): Promise<void> {
                 <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end"><div><p class="eyebrow text-gold">{{ t('Your occasion selection') }}</p><h2 id="occasion-summary-title" class="mt-2 font-display text-3xl">{{ selectedBundle.name }} <span class="italic text-gold">+ {{ selectedTier.name }}</span></h2><dl class="mt-5 grid max-w-2xl gap-2 text-sm"><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Gifts and extras subtotal') }}</dt><dd>{{ money(displayQuote.subtotal) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Gift bundle fee') }}</dt><dd>{{ money(displayQuote.packageFee) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Surprise tier fee') }}</dt><dd>{{ money(displayQuote.serviceFee) }}</dd></div><div v-if="selectedServiceOffer" class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Artist service') }}<span v-if="selectedArtist"> · {{ artistServiceLabel(selectedArtist, selectedServiceOffer.name) }}</span></dt><dd>{{ money(displayQuote.artistFee) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Bundle delivery') }}</dt><dd>{{ money(displayQuote.bundleDeliveryFee) }}</dd></div><div class="flex justify-between gap-4 text-ivory/65"><dt>{{ t('Tier delivery / equipment') }}</dt><dd>{{ money(displayQuote.serviceDeliveryFee) }}</dd></div><div class="mt-2 flex items-end justify-between gap-4 border-t border-ivory/15 pt-4"><dt class="font-bold">{{ t('Total') }}</dt><dd class="font-display text-3xl text-gold">{{ money(displayQuote.total) }}</dd></div></dl><p class="mt-3 text-xs leading-5 text-ivory/50">{{ quoteCurrent ? t('Server-confirmed price, stock, availability, and membership checks.') : previewMode ? t('Static preview estimate; no real order or payment.') : t('Estimate while the authoritative server total is updated.') }}</p></div>
                     <div class="flex flex-col gap-3 lg:min-w-72"><button type="button" class="btn-outline border-ivory/30 px-5 text-ivory" @click="state.cartOpen = true">{{ t('Review bag') }}</button><button type="button" class="btn-gold px-5" :disabled="!canContinue" @click="continueToCheckout">{{ quoting ? t('Updating exact total…') : t('Continue to delivery & checkout') }}<ArrowRight class="ml-2 inline h-4 w-4" /></button><button v-if="selectedTier" type="button" class="text-xs text-ivory/50 underline underline-offset-4" @click="removeServiceTier">{{ t('Remove surprise tier') }}</button></div>
                 </div>
-                <p v-if="quoteError || selectionError" class="mt-5 flex items-start gap-2 rounded-xl bg-red-950/40 p-3 text-sm text-red-100" role="alert"><AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />{{ quoteError ? serverMessage(quoteError) : selectionError }}</p>
+                <section v-if="visibleErrors.length" class="mt-5 rounded-xl bg-red-950/40 p-4 text-sm text-red-100" role="alert" aria-labelledby="occasion-configuration-errors-title" data-testid="occasion-configuration-errors">
+                    <h4 id="occasion-configuration-errors-title" class="flex items-center gap-2 font-bold"><AlertCircle class="h-4 w-4 shrink-0" />{{ t('Please correct the following') }}</h4>
+                    <ul class="mt-2 list-disc space-y-1 pl-6"><li v-for="message in visibleErrors" :key="message">{{ serverMessage(message) }}</li></ul>
+                </section>
             </section>
         </template>
 

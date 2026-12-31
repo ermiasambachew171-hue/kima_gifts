@@ -36,6 +36,11 @@ class Artist extends Model
         return $this->hasMany(ArtistUnavailability::class);
     }
 
+    public function configurationUnavailabilities(): HasMany
+    {
+        return $this->hasMany(ArtistConfigurationUnavailability::class);
+    }
+
     public function serviceOffers(): HasMany
     {
         return $this->hasMany(ArtistServiceOffer::class);
@@ -68,22 +73,77 @@ class Artist extends Model
         return $query->where('is_available', true);
     }
 
-    public function isAvailableOn(DateTimeInterface|string $date): bool
+    /** @param array{surprise_package_id?: int, service_package_id?: int, artist_service_id?: int}|null $configuration */
+    public function isAvailableOn(DateTimeInterface|string $date, ?array $configuration = null): bool
     {
         if (! $this->is_available) {
             return false;
         }
 
-        $date = $date instanceof DateTimeInterface
+        $date = $this->dateString($date);
+        if ($this->unavailabilities()->whereDate('unavailable_date', $date)->exists()
+            || $this->bookingConflictQuery($date)->exists()) {
+            return false;
+        }
+
+        return $configuration === null || ! $this->hasConfigurationUnavailabilityOn($date, $configuration);
+    }
+
+    /** @param array{surprise_package_id?: int, service_package_id?: int, artist_service_id?: int} $configuration */
+    public function hasConfigurationUnavailabilityOn(DateTimeInterface|string $date, array $configuration): bool
+    {
+        return $this->configurationUnavailabilityQuery($this->dateString($date), $configuration)->exists();
+    }
+
+    /**
+     * Return every future blocked date for one fully resolved configuration.
+     * Existing pending/confirmed orders still block the artist across bundles.
+     *
+     * @param array{surprise_package_id?: int, service_package_id?: int, artist_service_id?: int} $configuration
+     * @return list<string>
+     */
+    public function unavailableDatesForConfiguration(array $configuration, DateTimeInterface|string $from): array
+    {
+        $from = $this->dateString($from);
+        $dates = $this->unavailabilities()->whereDate('unavailable_date', '>=', $from)->pluck('unavailable_date')
+            ->merge($this->configurationUnavailabilityQuery($from, $configuration, '>=')->pluck('unavailable_date'))
+            ->merge($this->bookingConflictQuery($from, '>=')->pluck('delivery_date'))
+            ->map(fn ($date): string => Carbon::parse($date)->toDateString())
+            ->unique()->sort()->values();
+
+        return $dates->all();
+    }
+
+    private function bookingConflictQuery(string $date, string $operator = '=')
+    {
+        return $this->orders()
+            ->whereDate('delivery_date', $operator, $date)
+            ->whereIn('artist_booking_status', ['pending', 'confirmed'])
+            ->where('status', '!=', 'cancelled');
+    }
+
+    /** @param array{surprise_package_id?: int, service_package_id?: int, artist_service_id?: int} $configuration */
+    private function configurationUnavailabilityQuery(string $date, array $configuration, string $operator = '=')
+    {
+        $ids = [
+            'surprise_package_id' => (int) ($configuration['surprise_package_id'] ?? 0),
+            'service_package_id' => (int) ($configuration['service_package_id'] ?? 0),
+            'artist_service_id' => (int) ($configuration['artist_service_id'] ?? 0),
+        ];
+        if (in_array(0, $ids, true)) {
+            throw new \InvalidArgumentException('An exact availability rule requires a bundle, service tier, and artist service.');
+        }
+
+        return $this->configurationUnavailabilities()
+            ->whereDate('unavailable_date', $operator, $date)
+            ->where($ids);
+    }
+
+    private function dateString(DateTimeInterface|string $date): string
+    {
+        return $date instanceof DateTimeInterface
             ? Carbon::instance($date)->toDateString()
             : Carbon::parse($date)->toDateString();
-
-        return ! $this->unavailabilities()->whereDate('unavailable_date', $date)->exists()
-            && ! $this->orders()
-                ->whereDate('delivery_date', $date)
-                ->whereIn('artist_booking_status', ['pending', 'confirmed'])
-                ->where('status', '!=', 'cancelled')
-                ->exists();
     }
 
     public function avatarUrl(): ?string

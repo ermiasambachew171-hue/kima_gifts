@@ -37,6 +37,7 @@ class DemoPaymentController extends Controller
         if ($order->payment_status === PaymentStatus::Paid) {
             OrderAccess::grant($request, $order);
             $request->session()->put('kima_clear_cart', true);
+            $request->session()->put('kima_clear_cart_order', $order->order_number);
 
             return redirect()->route('orders.track', ['order' => $order->order_number])
                 ->with('success', 'Local demo payment recorded. No money moved and no real order was placed.');

@@ -49,6 +49,7 @@ class ChapaPaymentController extends Controller
             OrderAccess::grant($request, $order);
             if ($order->payment_status->value === 'paid') {
                 $request->session()->put('kima_clear_cart', true);
+                $request->session()->put('kima_clear_cart_order', $order->order_number);
 
                 return redirect()->route('orders.track', ['order' => $order->order_number])
                     ->with('success', 'Payment verified. Your Kima order is confirmed.');
@@ -104,6 +105,7 @@ class ChapaPaymentController extends Controller
         OrderAccess::grant($request, $order);
         if ($order->payment_status->value === 'paid') {
             $request->session()->put('kima_clear_cart', true);
+            $request->session()->put('kima_clear_cart_order', $order->order_number);
         }
 
         return response()->json([
@@ -128,12 +130,50 @@ class ChapaPaymentController extends Controller
             throw ValidationException::withMessages(['order_number' => 'We could not verify this order.']);
         }
 
+        if ($order->payment_gateway !== 'chapa') {
+            throw ValidationException::withMessages(['order_number' => 'This order does not use Chapa payment retry.']);
+        }
+        if ($order->payment_status->value === 'paid') {
+            return $this->paidRetryRedirect($request, $order);
+        }
+
+        $latest = $order->paymentTransactions()->latest('id')->first();
+        if ($latest && in_array($latest->status, ['pending', 'initialized'], true)) {
+            try {
+                // A retry is also a reconciliation point. Never create a new
+                // intent until the existing attempt has an authoritative result.
+                $order = $chapa->verifyAndRecord($latest->tx_ref);
+            } catch (PaymentVerificationPendingException $exception) {
+                throw ValidationException::withMessages([
+                    'order_number' => $exception->getMessage().' Use Check payment status again before retrying.',
+                ]);
+            } catch (PaymentException $exception) {
+                report($exception);
+                throw ValidationException::withMessages(['order_number' => $exception->getMessage()]);
+            }
+            if ($order->payment_status->value === 'paid') {
+                return $this->paidRetryRedirect($request, $order);
+            }
+        }
+
         try {
-            return Inertia::location($chapa->initialize($order));
+            // Initialized attempts reuse their hosted URL; pending attempts are
+            // rejected; only verified failed/cancelled attempts create a new one.
+            return Inertia::location($chapa->initialize($order->fresh()));
         } catch (PaymentException $exception) {
             report($exception);
             throw ValidationException::withMessages(['order_number' => $exception->getMessage()]);
         }
+    }
+
+    private function paidRetryRedirect(Request $request, Order $order): RedirectResponse
+    {
+        OrderAccess::grant($request, $order);
+        $request->session()->put('kima_clear_cart', true);
+        $request->session()->put('kima_clear_cart_order', $order->order_number);
+
+        return redirect()->route('orders.track', ['order' => $order->order_number])
+            ->with('success', 'Payment was already verified. No new payment was started; check the current tracking status.');
     }
 
     public function webhook(Request $request, ChapaService $chapa): JsonResponse

@@ -74,7 +74,11 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa', orderOverrides: Record<string, unknown> = {}): Promise<void> {
+async function mountTracking(
+    paymentMode: 'chapa' | 'manual' = 'chapa',
+    orderOverrides: Record<string, unknown> = {},
+    flash: Record<string, unknown> = {},
+): Promise<void> {
     installCatalog({}, {
         trackingOrder: {
             orderNumber: 'KG-TEST-1001', status: 'order_received', statusLabel: 'Order Received',
@@ -87,7 +91,7 @@ async function mountTracking(paymentMode: 'chapa' | 'manual' = 'chapa', orderOve
             artistName: null, artistAvatar: null, artistService: null, artistServiceReference: null, proofMedia: [], history: [],
             ...orderOverrides,
         },
-        flash: {}, errors: {},
+        flash, errors: {},
     });
     window.history.pushState({}, '', '/track-order?order=KG-TEST-1001&payment_check=1');
     app = createApp(TrackOrder);
@@ -137,6 +141,72 @@ describe('production tracking payment verification', () => {
         expect(shop.state.items).toHaveLength(1);
         expect(visitMock).not.toHaveBeenCalled();
         expect(host.textContent).toContain('Still pending.');
+    });
+
+    it('ignores a clear-cart flash for another order and shows exact payment guidance', async () => {
+        const shop = useShop();
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        await mountTracking('chapa', {}, { clear_cart: true, clear_cart_order: 'KG-OTHER-999' });
+
+        expect(shop.state.items).toHaveLength(1);
+        expect(host.textContent).toContain('Payment purpose:');
+        expect(host.textContent).toContain('ETB 2,100');
+        expect(host.textContent).toContain('Gena / Christmas');
+        expect(host.textContent).toContain('Gena / Christmas Family Bundle');
+        expect(host.textContent).toContain('Standard Surprise');
+        expect(host.textContent).toContain('USSD: complete the session on your phone before it expires.');
+        expect(host.textContent).toContain('use Check payment status first');
+    });
+
+    it('clears the cart only when tracking observes an unpaid-to-paid transition', async () => {
+        const shop = useShop();
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        let polledPaymentStatus = 'failed';
+        const implementation = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+            if (String(input).startsWith('/api/v1/orders/track')) {
+                return Promise.resolve(jsonResponse({ order: {
+                    paymentStatus: polledPaymentStatus,
+                    status: polledPaymentStatus === 'paid' ? 'payment_confirmed' : 'order_received',
+                } }));
+            }
+            return implementation(input, init);
+        });
+        await mountTracking();
+        expect(shop.state.items).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await flush();
+        expect(shop.state.items).toHaveLength(1);
+        polledPaymentStatus = 'paid';
+        await vi.advanceTimersByTimeAsync(15_000);
+        await flush();
+        expect(shop.state.items).toHaveLength(0);
+    });
+
+    it('ignores a polling payload that explicitly belongs to another order', async () => {
+        const shop = useShop();
+        shop.addItem(demoProducts[3]!, 1, {});
+        shop.state.cartOpen = false;
+        const implementation = fetchMock.getMockImplementation()!;
+        fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+            if (String(input).startsWith('/api/v1/orders/track')) {
+                return Promise.resolve(jsonResponse({ order: {
+                    orderNumber: 'KG-OTHER-999', paymentStatus: 'paid', status: 'payment_confirmed',
+                } }));
+            }
+            return implementation(input, init);
+        });
+        await mountTracking('manual');
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await flush();
+
+        expect(shop.state.items).toHaveLength(1);
+        expect(host.textContent).toContain('KG-TEST-1001');
+        expect(host.textContent).not.toContain('KG-OTHER-999');
     });
 
     it('keeps cancelled tracking terminal and preserves the last audited stage', async () => {

@@ -5,7 +5,7 @@ namespace App\Filament\Resources;
 use App\Filament\Resources\CategoryResource\Pages;
 use App\Models\Category;
 use App\Services\MediaUploader;
-use App\Support\Media;
+use App\Filament\Tables\Columns\PublicImageColumn;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -17,7 +17,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
-use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
@@ -56,8 +55,7 @@ class CategoryResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->columns([
-            ImageColumn::make('image_path')->label('Image')->square()->imageSize(48)
-                ->getStateUsing(fn (Category $record): ?string => Media::url($record->image_path)),
+            PublicImageColumn::make('image_path')->label('Image')->square()->imageSize(48),
             TextColumn::make('name')->searchable()->sortable(),
             TextColumn::make('slug')->searchable()->toggleable(),
             TextColumn::make('products_count')->counts('products')->label('Products')->sortable(),

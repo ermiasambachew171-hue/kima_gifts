@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Exceptions\PaymentException;
+use App\Mail\OrderPaymentConfirmed;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\ChapaService;
@@ -82,7 +83,8 @@ class DemoPaymentTest extends TestCase
             ->where('demoOrder.serviceTier.name', 'Standard Surprise'));
 
         $this->postDemo(route('payment.demo.simulate', $order), ['outcome' => 'failed'])
-            ->assertRedirect(route('payment.demo.show', $order));
+            ->assertRedirect(route('payment.demo.show', $order))
+            ->assertSessionMissing('kima_clear_cart');
         $this->assertSame(PaymentStatus::Failed, $order->fresh()->payment_status);
         $this->assertSame(OrderStatus::OrderReceived, $order->fresh()->status);
 
@@ -100,6 +102,8 @@ class DemoPaymentTest extends TestCase
             ->assertRedirect(route('orders.track', ['order' => $order->order_number]));
         $this->assertSame(3, $order->histories()->count());
         $this->assertSame(1, Order::query()->count());
+        Mail::assertNotSent(OrderPaymentConfirmed::class);
+        $this->assertNull($order->fresh()->payment_receipt_sent_at);
         Http::assertNothingSent();
     }
 

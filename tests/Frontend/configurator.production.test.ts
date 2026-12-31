@@ -45,7 +45,11 @@ beforeEach(() => {
     shop.state.currency = 'ETB';
     shop.state.cartOpen = false;
     fetchMock.mockReset();
-    fetchMock.mockResolvedValue(quoteResponse());
+    fetchMock.mockImplementation((input: RequestInfo | URL) => Promise.resolve(
+        String(input).includes('/availability/configuration')
+            ? jsonResponse({ artist_available: true, unavailable_dates: [] })
+            : quoteResponse(),
+    ));
     vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -287,6 +291,104 @@ describe('production occasion bundle configurator', () => {
         continueButton.click();
         await nextTick();
         expect(checkout).toHaveBeenCalledOnce();
+    });
+
+    it('disables exact-configuration dates and shows every authoritative error at the picker and in the summary', async () => {
+        const shop = useShop();
+        const blockedDate = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+        const dateMessage = 'This exact bundle, tier, and service is unavailable on the selected date.';
+        const serviceMessage = 'Choose another active artist service.';
+        fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.includes('/availability/configuration')) {
+                return Promise.resolve(jsonResponse({ artist_available: true, unavailable_dates: [blockedDate] }));
+            }
+            const body = JSON.parse(String(init?.body)) as { delivery?: { date?: string } };
+            if (url === '/api/v1/cart/calculate' && body.delivery?.date === blockedDate) {
+                return Promise.resolve(jsonResponse({
+                    message: 'The selection has errors.',
+                    errors: { 'delivery.date': [dateMessage], artist_service: [serviceMessage] },
+                }, false));
+            }
+            return Promise.resolve(quoteResponse());
+        });
+        vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+
+        await mount();
+        await click('Gena / Christmas Gold Bundle');
+        await click('VIP Surprise');
+        await click('Teddy Afa');
+        shop.state.config.deliveryDate = blockedDate;
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(600);
+        await nextTick();
+        await Promise.resolve();
+        await nextTick();
+
+        const availabilityCall = fetchMock.mock.calls.filter(([input]) => String(input).includes('/availability/configuration')).at(-1)!;
+        const availabilityBody = JSON.parse(String(availabilityCall[1]?.body)) as Record<string, unknown>;
+        expect(availabilityBody).toMatchObject({
+            checkout_mode: 'occasion_bundle', occasion_slug: 'gena',
+            package_slug: 'gena-gold-bundle', service_package_slug: 'vip-surprise',
+            artist_id: shop.state.config.artistId,
+            artist_service_id: shop.state.config.artistServiceId,
+            artist_service: shop.state.config.artistService,
+            delivery: { date: blockedDate },
+        });
+        expect(availabilityBody.from).toEqual(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+
+        const input = host.querySelector<HTMLInputElement>('#delivery-date')!;
+        const inlineField = input.closest('.app-date-field')?.parentElement?.textContent ?? '';
+        expect(inlineField).toContain(dateMessage);
+        const summary = host.querySelector<HTMLElement>('[data-testid="occasion-configuration-errors"]')!;
+        expect(summary.textContent).toContain(dateMessage);
+        expect(summary.textContent).toContain(serviceMessage);
+        const continueButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to delivery & checkout'))!;
+        expect(continueButton.disabled).toBe(true);
+
+        input.click();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(50);
+        await nextTick();
+        const disabledDays = [...document.querySelectorAll<HTMLElement>('.dp--cell-disabled')]
+            .map((cell) => cell.textContent?.trim());
+        expect(disabledDays).toContain(String(Number(blockedDate.slice(-2))));
+    });
+
+    it('fails closed when the server reports that the selected artist is unavailable', async () => {
+        const checkout = vi.fn();
+        const shop = useShop();
+        fetchMock.mockImplementation((input: RequestInfo | URL) => Promise.resolve(
+            String(input).includes('/availability/configuration')
+                ? jsonResponse({ artist_available: false, unavailable_dates: [] })
+                : quoteResponse(),
+        ));
+        app = createApp(OccasionBundleConfigurator, {
+            occasion: demoHolidayOccasions[0]!,
+            catalogPackages: [genaGold],
+            catalogArtists: demoArtists,
+            onCheckout: checkout,
+        });
+        app.mount(host);
+        await click('Gena / Christmas Gold Bundle');
+        await click('VIP Surprise');
+        await click('Teddy Afa');
+        shop.state.config.deliveryDate = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(600);
+        await nextTick();
+        await Promise.resolve();
+        await nextTick();
+
+        expect(host.querySelector('[data-testid="occasion-configuration-errors"]')?.textContent)
+            .toContain('This artist is not currently available.');
+        const continueButton = [...host.querySelectorAll<HTMLButtonElement>('button')]
+            .find((button) => button.textContent?.includes('Continue to delivery & checkout'))!;
+        expect(continueButton.disabled).toBe(true);
+        continueButton.click();
+        await nextTick();
+        expect(checkout).not.toHaveBeenCalled();
     });
 
     it('does not silently replace a mismatched saved service during mounting', async () => {

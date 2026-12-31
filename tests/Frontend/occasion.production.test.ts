@@ -41,6 +41,9 @@ beforeEach(() => {
     shop.state.cartOpen = false;
     fetchMock.mockReset();
     fetchMock.mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(_input).includes('/availability/configuration')) {
+            return Promise.resolve(jsonResponse({ artist_available: true, unavailable_dates: [] }));
+        }
         const body = JSON.parse(String(init?.body)) as {
             currency: 'ETB' | 'USD'; package_slug: string; service_package_slug: string;
             artist_id: number | null; artist_service_id: number | null; artist_service: string | null;

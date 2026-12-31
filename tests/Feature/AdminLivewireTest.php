@@ -9,6 +9,7 @@ use App\Filament\Pages\Reports;
 use App\Filament\Resources\OrderResource\Pages\EditOrder;
 use App\Filament\Resources\OrderResource\Pages\ListOrders;
 use App\Filament\Resources\OrderResource\Pages\ViewOrder;
+use App\Mail\OrderPaymentConfirmed;
 use App\Models\Artist;
 use App\Models\Category;
 use App\Models\Order;
@@ -18,9 +19,12 @@ use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Testing\File;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use RuntimeException;
 use Tests\TestCase;
@@ -161,6 +165,7 @@ class AdminLivewireTest extends TestCase
 
     public function test_manual_confirmation_requires_explicit_confirmation_audit_and_persists_reference(): void
     {
+        Mail::fake();
         $manager = User::factory()->create(['is_active' => true]);
         $manager->assignRole('operations_manager');
         [$order, $product] = $this->createPaidOrderWithCommittedStock();
@@ -189,6 +194,7 @@ class AdminLivewireTest extends TestCase
                 'payment_reference' => 'TELLER-123',
                 'confirmed' => true,
                 'internal_note' => 'Finance verified at branch.',
+                'notify_customer' => true,
             ])->assertHasNoActionErrors();
 
         $paid = $order->fresh();
@@ -202,6 +208,13 @@ class AdminLivewireTest extends TestCase
         $this->assertSame($manager->id, $history->changed_by);
         $this->assertStringContainsString('TELLER-123', $history->internal_note);
         $this->assertStringContainsString('Finance verified at branch.', $history->internal_note);
+        Mail::assertSent(OrderPaymentConfirmed::class, 1);
+        Mail::assertSent(OrderPaymentConfirmed::class, function (OrderPaymentConfirmed $mail): bool {
+            $this->assertStringContainsString('TELLER-123', $mail->render());
+
+            return true;
+        });
+        $this->assertNotNull($paid->fresh()->payment_receipt_sent_at);
 
         $this->expectException(\Illuminate\Validation\ValidationException::class);
         app(\App\Services\ManualPaymentConfirmation::class)->confirm($paid, $manager, 'TELLER-123', 'Replay', true);
@@ -334,6 +347,73 @@ class AdminLivewireTest extends TestCase
         );
     }
 
+    public function test_signed_http_temporary_upload_feeds_the_private_proof_action(): void
+    {
+        Storage::fake('local');
+        Storage::fake('public');
+        Storage::fake('tmp-for-tests');
+        $manager = User::factory()->create(['is_active' => true]);
+        $manager->assignRole('operations_manager');
+        [$order] = $this->createPaidOrderWithCommittedStock();
+        $this->actingAs($manager);
+
+        $component = Livewire::test(ViewOrder::class, ['record' => $order->getRouteKey()])
+            ->mountAction('uploadDeliveryProof');
+        $response = $this->post($this->signedLivewireUploadUrl(), [
+            'files' => [File::image('reaction.png', 24, 24)],
+        ], ['Accept' => 'application/json']);
+
+        $response->assertOk()->assertJsonStructure(['paths']);
+        $fileKey = (string) Str::uuid();
+        $component->call(
+            '_finishUpload',
+            "mountedActions.0.data.proof_media_paths.{$fileKey}",
+            [$response->json('paths.0')],
+            false,
+        )->assertHasNoErrors();
+        $component->set('mountedActions.0.data.publish_to_showcase', false)
+            ->callMountedAction()
+            ->assertHasNoActionErrors();
+
+        $paths = $order->fresh()->proof_media_paths ?? [];
+        $this->assertCount(1, $paths);
+        $this->assertStringStartsWith('proof/', $paths[0]);
+        Storage::disk('local')->assertExists($paths[0]);
+        Storage::disk('public')->assertMissing($paths[0]);
+        $this->assertDatabaseCount('testimonials_showcases', 0);
+    }
+
+    public function test_signed_http_endpoint_rejects_a_php_upload_error_without_storing_it(): void
+    {
+        Storage::fake('tmp-for-tests');
+        Storage::fake('local');
+        Storage::fake('public');
+        $temporaryPath = tempnam(sys_get_temp_dir(), 'kima-upload-test-');
+        $this->assertNotFalse($temporaryPath);
+        file_put_contents($temporaryPath, 'rejected upload');
+
+        try {
+            $file = new UploadedFile(
+                $temporaryPath,
+                'reaction.png',
+                'image/png',
+                UPLOAD_ERR_INI_SIZE,
+                true,
+            );
+            $response = $this->post($this->signedLivewireUploadUrl(), [
+                'files' => [$file],
+            ], ['Accept' => 'application/json']);
+
+            $response->assertUnprocessable()
+                ->assertJsonValidationErrors(['files.0']);
+            $this->assertSame([], Storage::disk('tmp-for-tests')->allFiles('livewire-tmp'));
+            Storage::disk('local')->assertDirectoryEmpty('/');
+            Storage::disk('public')->assertDirectoryEmpty('/');
+        } finally {
+            @unlink($temporaryPath);
+        }
+    }
+
     public function test_tracking_shows_the_complete_guided_sequence_and_audits_the_next_stage(): void
     {
         $manager = User::factory()->create(['is_active' => true]);
@@ -392,6 +472,15 @@ class AdminLivewireTest extends TestCase
             'status' => OrderStatus::OrderAccepted->value,
             'changed_by' => $manager->id,
         ]);
+    }
+
+    private function signedLivewireUploadUrl(): string
+    {
+        return URL::temporarySignedRoute(
+            'livewire.upload-file',
+            now()->addMinutes(5),
+            absolute: false,
+        );
     }
 
     /** @return array{0: Order, 1: Product} */

@@ -7,6 +7,7 @@ Confirm the Yegara plan provides:
 - PHP 8.3 or newer with `gd`, `intl`, `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, and `fileinfo`. `ext-intl` is required by the locked dependencies and localized storefront.
 - MySQL 8.0+ and a database user with permission to create/alter tables.
 - HTTPS, cPanel cron, writable `storage/` and `bootstrap/cache/`, and symbolic-link support for public uploads.
+- Web/PHP-FPM upload limits that accommodate proof media. The application allows up to 8 MiB per image and 80 MiB per video; a 2 MB PHP limit rejects these files before Laravel receives them. Verify the web SAPI values, not only CLI values.
 - Apache `mod_rewrite` and permission to use the supplied `.htaccess` files.
 
 Node.js, Redis, Supervisor, and queue daemons are **not** required on the server. Vite assets and Composer dependencies are built before upload. Sessions use MySQL, cache uses files, and queues run synchronously.
@@ -90,6 +91,8 @@ CHAPA_WEBHOOK_URL=https://www.your-domain.example/webhooks/chapa
 
 In the Chapa dashboard, register `https://www.your-domain.example/webhooks/chapa` and generate a random secret hash. Put that same hash in `CHAPA_WEBHOOK_SECRET`; it is separate from the Chapa API secret key. The endpoint verifies `chapa-signature` and/or `x-chapa-signature`, then independently re-queries Chapa before changing an order.
 
+The application’s payload contract is explicit: v1 sends a decimal-string `amount`, `currency`, `tx_ref`, customer fields, `customization[title]`/`[description]`, and `meta[payment_reason]`/`[invoices]`; v2 sends an integer minor-unit `amount`, `currency`, a maximum-20-character `merchant_reference`, `customer`, `return_url`, the same customization fields, and order/payment-reason metadata. When retrying an ambiguous v2 initialization, the application reuses the merchant reference as the `Idempotency-Key`. Verification must match the attempt and order amount, currency, reference, and mode; a browser callback or an `initialized`/pending status is not proof of payment. Never log or store card PIN, OTP, or USSD credentials.
+
 Start with test credentials and `CHAPA_MODE=test`. Do not mix a test secret with live mode or vice versa. Switch all Chapa values to live only after the staging/test checklist passes. Keep `CHAPA_DEMO_ENABLED=false`: setting it to `true` does not override the simulator's production and credential gates. The local simulator requires `APP_ENV=local`, test mode, blank public/secret keys, and an explicit `CHAPA_DEMO_ENABLED=true`; it must never be used as a production payment fallback.
 
 Set `MAIL_TO_ADDRESS` to a monitored Kima Care inbox, separately from the sender identity in `MAIL_FROM_ADDRESS`. Contact submissions are validated and throttled, then sent synchronously with the customer as reply-to. A mail transport failure must remain visible as a failed request rather than a false success message.
@@ -104,6 +107,12 @@ php artisan view:cache
 php artisan filament:optimize
 ```
 
+### PHP limits and private temporary uploads
+
+Set the **web/PHP-FPM** `upload_max_filesize` and `post_max_size` high enough for the largest proof file plus multipart overhead. A 2 MB limit is insufficient for the advertised media limits. `128M` is a practical starting point for one maximum-size file, but confirm the hosting-supported values and test the actual file; larger multi-file requests need a correspondingly larger post limit. CLI `php -i` can report different values from the web server.
+
+Keep `FILESYSTEM_DISK=local` and `LIVEWIRE_TEMPORARY_FILE_UPLOAD_DISK=local`. Temporary uploads and original delivery proof must never inherit the public disk. If the browser reports `The files.0 failed to upload`, check these web PHP limits, the PHP temporary directory, and web-server request limits before changing application validation. Do not weaken MIME, size, ownership, or consent checks as a workaround.
+
 ## 5. Permissions, database, and first admin
 
 From the project root in cPanel Terminal or the SSH facility included with the plan:
@@ -117,7 +126,19 @@ php artisan db:seed --class=AdminUserSeeder --force
 
 Run the admin seeder only when creating or deliberately resetting the initial admin. It rejects the local fallback, template placeholders, and passwords shorter than 16 characters in production. Add real catalog content through Filament; run `CatalogSeeder` or `ShowcaseSeeder` only when demo content is explicitly wanted.
 
-Make `storage/` and `bootstrap/cache/` writable by the PHP/web-server user. Prefer the hosting account's recommended group permissions rather than world-writable `777`. If `storage:link` fails, ask Yegara to enable symlinks; public product, artist, and proof media depend on `public/storage` pointing to `storage/app/public`.
+Make `storage/` and `bootstrap/cache/` writable by the PHP/web-server user. Prefer the hosting account's recommended group permissions rather than world-writable `777`. If `storage:link` fails, ask Yegara to enable symlinks; public product, artist, and **approved showcase copies** depend on `public/storage` being a symbolic link to `storage/app/public`, not a real placeholder directory. Original delivery proof stays in `storage/app/private` and is served only through authorized, expiring signed URLs; never move it into public storage to fix a showcase image.
+
+Verify the link after deployment:
+
+```bash
+ls -ld public/storage
+readlink -f public/storage
+ls -l public/storage/showcase
+```
+
+If `public/storage` is a real directory, first run `find public/storage -mindepth 1 -maxdepth 1 -print`. If it is empty, `rmdir public/storage` is safe (it refuses non-empty directories), then run `php artisan storage:link`. If it contains anything, stop and preserve it for inspection rather than deleting or overwriting it. A 403 can also come from Apache symlink/hotlink rules; in that case provide Yegara the exact URL, `namei -l public/storage/showcase`, and the corresponding Apache error-log entry.
+
+**Package-image decision:** this release intentionally adds no standalone Surprise Package image upload or table column. Gift bundles use their product/occasion imagery and service tiers are configurations rather than physical products. A standalone package image would require a separately approved migration, validated upload, serializer/storefront consumer, and tests; its absence is not a broken public-media URL. The media repair covers the existing product, artist, category, occasion, and approved-showcase fields only.
 
 For subsequent releases, run `php artisan migrate --force`. Whenever a release adds or changes Filament resources or role permissions, also run `php artisan db:seed --class=RolePermissionSeeder --force`; this synchronizes the versioned role permissions without resetting the admin user. Do not run `AdminUserSeeder` or the demo seeders unless a reset is explicitly intended.
 
@@ -146,7 +167,7 @@ Complete these checks on staging first:
 - [ ] Multiselect, DatePicker, and phone controls work on mobile and desktop; invalid phone/option/stock input is also rejected server-side.
 - [ ] Privacy and Terms open from checkout/registration without clearing entered data, and modal copy matches the standalone legal pages.
 - [ ] Reduced-motion mode disables golden drift/pointer transforms and mobile-navigation motion; the bottom navigation remains usable at narrow widths.
-- [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored.
+- [ ] Two checkouts cannot book the same artist/date; admin unavailability dates are honored. Exact rules are keyed by artist, date, gift bundle, service tier, and artist service; gift items/options are quote-validated but are not rule identity. Legacy artist-wide blocks and active bookings still apply, while cancelled orders are excluded.
 - [ ] A Chapa **test** payment redirects to Chapa, returns successfully, and is independently verified for reference, amount, currency, and mode.
 - [ ] A fast/pending Chapa return never fulfills the order; authorized tracking retries eventually verify it, while an unauthorized return receives no order session or private redirect.
 - [ ] Repeating checkout or delivering the same webhook does not create another order/payment attempt, decrement stock twice, or duplicate fulfillment history.
@@ -155,6 +176,7 @@ Complete these checks on staging first:
 - [ ] Browser callback fields alone cannot mark an order paid; invalid webhook signatures are rejected before verification.
 - [ ] Tracking rejects wrong credentials, accepts the matching buyer email or phone, and JSON tracking omits exact addresses and internal costs.
 - [ ] Delivery proofs use expiring signed URLs; unsigned/tampered media requests fail, and public showcase copies require explicit recorded consent.
+- [ ] Publish a consented test proof and verify both its quote and image/video on `/moments`; confirm the original in **Order → Delivery proof** uses a signed private URL. Reopening **Upload Delivery & Reaction Proof** starts a blank new-entry form by design.
 - [ ] Feedback is accepted only for an authorized completed order.
 - [ ] Finance auditors cannot invoke operational quick actions; manual confirmation requires reference, note, and explicit confirmation; delivery/artist changes write audits and artist conflicts are rejected.
 - [ ] Contact validation, throttling, recipient delivery, and customer reply-to work through the configured SMTP sender; static preview never claims delivery.
@@ -182,6 +204,7 @@ Only then configure live Chapa keys/mode and make a small real purchase. Verify 
 - **Admin CSS/JS return 404:** run `php artisan filament:assets` after Composer install/update and include the generated `public/css/filament`, `public/js/filament`, and `public/fonts/filament` files in the release.
 - **New admin resources or form sections are missing after upload:** first confirm that production is running the intended release, not an older default-branch deployment. Then run `php artisan optimize:clear`, rebuild the caches in section 4, and reset PHP OPcache through the hosting control panel when available. If the release adds permissions, run `php artisan db:seed --class=RolePermissionSeeder --force`. Do not weaken role policies to work around a stale release.
 - **Images return 404:** repair the `public/storage` symlink and public-disk permissions. Private proofs instead require a valid, unexpired tracking-issued signature and private-disk permissions.
+- **A showcase quote appears but its media returns 403:** confirm `public/storage` is the symlink described above, then check Apache symlink/hotlink rules and the web-server error log. The database record and a readable file alone do not prove the URL maps to that file. Do not expose the private original or use world-writable permissions.
 - **Proof URLs return 403:** request a fresh tracking URL; check that `APP_KEY` and `APP_URL` did not change and that the signature has not expired.
 - **Mail fails:** check SMTP credentials, `MAIL_FROM_ADDRESS`, `MAIL_TO_ADDRESS`, and synchronous-queue error logs before retrying customer actions or Contact submissions.
 - **Demo checkout is unavailable:** confirm local/non-production environment, explicit demo flag, test mode, and blank Chapa keys. Do not bypass the gate on a deployed site.

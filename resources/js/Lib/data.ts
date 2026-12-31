@@ -78,7 +78,7 @@ interface PageProps {
         translations?: { am?: { occasion?: string; giftBundle?: string; serviceTier?: string; artistName?: string; artistService?: string } };
     };
     errors?: Record<string, string[]>;
-    flash?: { success?: string | null; error?: string | null; warning?: string | null; status?: string | null; clear_cart?: boolean };
+    flash?: { success?: string | null; error?: string | null; warning?: string | null; status?: string | null; clear_cart?: boolean; clear_cart_order?: string | null };
 }
 
 type TranslatableRecord = TranslatableContent & { id: number };

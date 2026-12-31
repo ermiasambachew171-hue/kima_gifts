@@ -13,6 +13,7 @@ import AppSelect, { type SelectOption } from '@/Components/UI/AppSelect.vue';
 import AppDatePicker from '@/Components/UI/AppDatePicker.vue';
 import PhoneField from '@/Components/UI/PhoneField.vue';
 import { usePageTitle } from '@/Composables/usePageTitle';
+import { useArtistAvailability } from '@/Composables/useArtistAvailability';
 import { CHECKOUT_DRAFT_KEY, CHECKOUT_STEP_KEY, useShop } from '@/Stores/useShop';
 import { formatMoney } from '@/Lib/pricing';
 import { tomorrowStoreDateInput } from '@/Lib/dateLocale';
@@ -221,6 +222,7 @@ const serverItemTotals = ref<number[]>([]);
 const quotedKey = ref('');
 const quoting = ref(false);
 const quoteError = ref('');
+const quoteErrors = ref<Record<string, string[]>>({});
 let quoteTimer: number | undefined;
 let quoteVersion = 0;
 const checkoutKey = ref(window.crypto.randomUUID());
@@ -233,14 +235,6 @@ watch(step, (current) => {
     }
 }, { immediate: true });
 const errors = ref<Record<string, string>>({});
-const reviewErrors = computed(() => Object.entries(errors.value)
-    .filter(([, message]) => !!message)
-    .map(([key, message]) => ({
-        key,
-        message,
-        label: checkoutErrorMeta[key]?.label ?? key.replace(/[._-]+/g, ' ').replace(/^./, (letter) => letter.toUpperCase()),
-        step: checkoutErrorMeta[key]?.step ?? null,
-    })));
 const submitting = ref(false);
 const initialBuyerMode: 'local' | 'diaspora' = state.currency === 'USD' ? 'diaspora' : 'local';
 const buyerMode = ref<'local' | 'diaspora'>(initialBuyerMode);
@@ -280,12 +274,13 @@ watch(() => form, (current) => {
 watch(() => [form, buyerMode.value, state.currency, state.items, state.config], () => {
     checkoutKey.value = window.crypto.randomUUID();
 }, { deep: true });
-watch(() => form.deliveryDate, (date) => { state.config.deliveryDate = date || null; }, { immediate: true });
+watch(() => form.deliveryDate, (date) => {
+    state.config.deliveryDate = date || null;
+    delete errors.value.deliveryDate;
+}, { immediate: true });
 
 const minDate = tomorrowStoreDateInput();
 const hasShippableItems = computed(() => !!selectedPackage.value && !!selectedServicePackage.value && displayItems.value.length > 0);
-const canSubmit = computed(() => hasShippableItems.value && !configurationError.value && !submitting.value && !quoting.value
-    && (previewMode || (isAuthenticated.value && quoteCurrent.value)));
 const quoteItems = computed(() => state.items.filter((item) => !item.packageSlug).map((item) => ({
     product_id: item.product.id, quantity: item.quantity, options: item.selectedOptions,
 })));
@@ -301,9 +296,48 @@ const quoteBody = computed(() => ({
     artist_service: artistRequired.value ? selectedServiceOffer.value?.name ?? state.config.artistService : null,
     delivery: { date: state.config.deliveryDate },
 }));
+const availabilityEnabled = computed(() => !previewMode && artistRequired.value
+    && !!selectedArtist.value && !!selectedServiceOffer.value && !!selectedPackage.value
+    && !!selectedServicePackage.value && !!selectedOccasion.value);
+const {
+    unavailableDates: disabledArtistDates, errors: availabilityErrors,
+    error: availabilityError, loading: availabilityLoading, refresh: refreshAvailability,
+} = useArtistAvailability(
+    quoteBody,
+    availabilityEnabled,
+    computed(() => selectedArtist.value?.unavailableDates),
+);
+const reviewErrorValues = computed(() => {
+    const combined = { ...errors.value };
+    for (const source of [availabilityErrors.value, quoteErrors.value]) {
+        for (const [serverKey, messages] of Object.entries(source)) {
+            const key = ['delivery.date', 'availability'].includes(serverKey)
+                ? 'deliveryDate'
+                : serverCheckoutFieldMap[serverKey] ?? 'checkout';
+            const message = messages.join(' ');
+            combined[key] = [combined[key], message].filter(Boolean).join(' ');
+        }
+    }
+    const fieldMessages = [...Object.values(availabilityErrors.value), ...Object.values(quoteErrors.value)].flat();
+    if (quoteError.value && !fieldMessages.includes(quoteError.value) && !combined.checkout?.includes(quoteError.value)) {
+        combined.checkout = [combined.checkout, quoteError.value].filter(Boolean).join(' ');
+    }
+    return combined;
+});
+const reviewErrors = computed(() => Object.entries(reviewErrorValues.value)
+    .filter(([, message]) => !!message)
+    .map(([key, message]) => ({
+        key,
+        message,
+        label: checkoutErrorMeta[key]?.label ?? key.replace(/[._-]+/g, ' ').replace(/^./, (letter) => letter.toUpperCase()),
+        step: checkoutErrorMeta[key]?.step ?? null,
+    })));
 const quoteKey = computed(() => JSON.stringify(quoteBody.value));
 const quoteCurrent = computed(() => !!serverQuote.value && quotedKey.value === quoteKey.value
     && serverQuote.value.currency === state.currency && !configurationError.value);
+const canSubmit = computed(() => hasShippableItems.value && !configurationError.value
+    && !availabilityError.value && !availabilityLoading.value && !submitting.value && !quoting.value
+    && (previewMode || (isAuthenticated.value && quoteCurrent.value)));
 const subtotal = computed(() => quoteCurrent.value ? serverQuote.value!.subtotal : estimatedSubtotal.value);
 const packageFee = computed(() => quoteCurrent.value ? serverQuote.value!.packageFee : estimatedPackageFee.value);
 const serviceFee = computed(() => quoteCurrent.value ? serverQuote.value!.serviceFee : estimatedServiceFee.value);
@@ -359,6 +393,7 @@ async function refreshQuote(): Promise<boolean> {
     serverItemTotals.value = [];
     quotedKey.value = '';
     quoteError.value = '';
+    quoteErrors.value = {};
     if (configurationError.value) {
         quoteError.value = configurationError.value;
         quoting.value = false;
@@ -377,7 +412,12 @@ async function refreshQuote(): Promise<boolean> {
         });
         const result = await response.json() as QuoteResponse;
         if (version !== quoteVersion) return false;
-        if (!response.ok) throw new Error(result.message ?? Object.values(result.errors ?? {})[0]?.[0] ?? t('The exact total could not be calculated.'));
+        if (!response.ok) {
+            quoteErrors.value = result.errors ?? {};
+            quoteError.value = Object.values(result.errors ?? {}).flat()[0]
+                ?? result.message ?? t('The exact total could not be calculated.');
+            return false;
+        }
         const itemTotals = validateQuoteLines(result);
         serverQuote.value = {
             currency: result.currency,
@@ -407,6 +447,7 @@ function scheduleQuote(): void {
     quotedKey.value = '';
     quoting.value = false;
     quoteError.value = '';
+    quoteErrors.value = {};
     if (quoteTimer) window.clearTimeout(quoteTimer);
     quoteTimer = window.setTimeout(() => void refreshQuote(), 250);
 }
@@ -513,7 +554,7 @@ function validateStep(current: number): Record<string, string> {
         if (!form.address.trim()) next.address = 'Enter a delivery address or helpful location.';
         if (!form.deliveryDate) next.deliveryDate = 'Choose a delivery date.';
         else if (form.deliveryDate < minDate) next.deliveryDate = 'Choose a future delivery date.';
-        if (artistRequired.value && selectedArtist.value?.unavailableDates?.includes(form.deliveryDate)) next.deliveryDate = 'The selected artist is unavailable on this date.';
+        if (artistRequired.value && disabledArtistDates.value.includes(form.deliveryDate)) next.deliveryDate = 'The selected artist is unavailable for this exact configuration on this date.';
         if (!form.deliveryTimeWindow) next.deliveryTimeWindow = 'Choose a delivery time window.';
         state.config.deliveryDate = form.deliveryDate;
     }
@@ -563,11 +604,14 @@ function removeServiceTier(): void {
 async function submitOrder(): Promise<void> {
     errors.value = { ...validateStep(1), ...validateStep(2), ...validateStep(3) };
     if (configurationError.value) errors.value.checkout = configurationError.value;
-    if (Object.keys(errors.value).length) {
+    if (Object.keys(reviewErrorValues.value).length) {
         void revealReviewErrors();
         return;
     }
-    if (!canSubmit.value) return;
+    if (!canSubmit.value) {
+        void revealReviewErrors();
+        return;
+    }
     if (previewMode) {
         sessionStorage.setItem('kima-last-order', JSON.stringify({ ...payload(), order_number: 'KG-DEMO-1001', total: total.value }));
         clearCart();
@@ -584,6 +628,17 @@ async function submitOrder(): Promise<void> {
     const quoteAccepted = quoteCurrent.value || await refreshQuote();
     if (!quoteAccepted || !quoteCurrent.value) {
         errors.value.checkout = quoteError.value || t('The order changed while its total was being calculated. Please review the updated total and try again.');
+        submitting.value = false;
+        void revealReviewErrors();
+        return;
+    }
+    if (availabilityEnabled.value && !await refreshAvailability()) {
+        submitting.value = false;
+        void revealReviewErrors();
+        return;
+    }
+    if (availabilityError.value || availabilityLoading.value || quoting.value
+        || configurationError.value || !quoteCurrent.value) {
         submitting.value = false;
         void revealReviewErrors();
         return;
@@ -639,7 +694,7 @@ async function submitOrder(): Promise<void> {
                         <FormField label="Sub-city / area" for="sub-city" optional><input id="sub-city" v-model="form.subCity" class="field" :placeholder="t('e.g. Bole')" /></FormField>
                         <FormField label="Delivery address" for="address" required :error="serverMessage(errors.address)" class="sm:col-span-2"><input id="address" v-model="form.address" class="field" autocomplete="street-address" :placeholder="t('Street, building, house number…')" /></FormField>
                         <FormField label="Nearby landmark" for="landmark" optional class="sm:col-span-2"><input id="landmark" v-model="form.landmark" class="field" :placeholder="t('A nearby place that helps our driver find them')" /></FormField>
-                        <FormField label="Delivery date" for="delivery-date" required :error="serverMessage(errors.deliveryDate)"><AppDatePicker id="delivery-date" v-model="form.deliveryDate" :min-date="minDate" :disabled-dates="artistRequired ? selectedArtist?.unavailableDates ?? [] : []" /></FormField>
+                        <FormField label="Delivery date" for="delivery-date" required :error="serverMessage(reviewErrorValues.deliveryDate)"><AppDatePicker id="delivery-date" v-model="form.deliveryDate" :min-date="minDate" :disabled-dates="artistRequired ? disabledArtistDates : []" /></FormField>
                         <FormField label="Preferred time window" for="time-window" required :error="serverMessage(errors.deliveryTimeWindow)"><AppSelect id="time-window" v-model="form.deliveryTimeWindow" :options="timeOptions" :searchable="false" /></FormField>
                         <FormField label="Sender preference" for="anonymous"><AppSelect id="anonymous" v-model="form.isAnonymous" :options="senderOptions" :searchable="false" /></FormField>
                         <FormField label="Personal gift message" for="gift-message" optional :hint="t('{count}/500 characters', { count: form.giftMessage.length })" class="sm:col-span-2"><textarea id="gift-message" v-model="form.giftMessage" class="field min-h-20" maxlength="500" :placeholder="t('Write the words they’ll keep forever…')" /></FormField>

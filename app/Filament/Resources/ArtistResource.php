@@ -3,10 +3,11 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\ArtistResource\Pages;
+use App\Filament\Resources\ArtistResource\RelationManagers\ConfigurationUnavailabilitiesRelationManager;
 use App\Filament\Resources\ArtistResource\RelationManagers\UnavailabilitiesRelationManager;
 use App\Models\Artist;
 use App\Services\MediaUploader;
-use App\Support\Media;
+use App\Filament\Tables\Columns\PublicImageColumn;
 use BackedEnum;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -20,7 +21,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
-use Filament\Tables\Columns\ImageColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
@@ -85,8 +85,7 @@ class ArtistResource extends Resource
     public static function table(Table $table): Table
     {
         return $table->columns([
-            ImageColumn::make('avatar_path')->circular()->imageSize(48)
-                ->getStateUsing(fn (Artist $record): ?string => Media::url($record->avatar_path)),
+            PublicImageColumn::make('avatar_path')->circular()->imageSize(48),
             TextColumn::make('name')->searchable()->sortable()->description(fn (Artist $record): ?string => $record->stage_name),
             TextColumn::make('role_type')->badge()->formatStateUsing(fn (string $state): string => ucfirst($state)),
             TextColumn::make('service_offers_count')->counts('serviceOffers')->label('Priced services')->sortable(),
@@ -98,7 +97,7 @@ class ArtistResource extends Resource
 
     public static function getRelations(): array
     {
-        return [UnavailabilitiesRelationManager::class];
+        return [UnavailabilitiesRelationManager::class, ConfigurationUnavailabilitiesRelationManager::class];
     }
 
     public static function getPages(): array

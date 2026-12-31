@@ -48,7 +48,12 @@ class OrderQuickActions
                 );
 
                 if (($data['notify_customer'] ?? false) && $result['history']) {
-                    app(CustomerMailer::class)->statusUpdated($result['order'], $result['history']);
+                    $mailer = app(CustomerMailer::class);
+                    if ($result['order']->payment_status === PaymentStatus::Paid
+                        && $result['history']->status !== OrderStatus::PaymentConfirmed) {
+                        $mailer->paymentConfirmed($result['order']);
+                    }
+                    $mailer->statusUpdated($result['order'], $result['history']);
                 }
 
                 Notification::make()

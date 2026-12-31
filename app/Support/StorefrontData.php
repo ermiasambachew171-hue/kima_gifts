@@ -384,6 +384,12 @@ class StorefrontData
     /** @return array<string, mixed> */
     public static function demoPaymentOrder(Order $order): array
     {
+        return self::paymentOrder($order);
+    }
+
+    /** Shared itemized payment summary for demo checkout and customer receipts. */
+    public static function paymentOrder(Order $order): array
+    {
         $order->load(['items.product.attributes.options', 'occasion', 'package', 'servicePackage', 'artist', 'artistService']);
         [$bundleDeliveryFee, $serviceDeliveryFee] = self::deliverySnapshot($order);
 
